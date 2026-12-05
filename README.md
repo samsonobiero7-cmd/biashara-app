@@ -27,6 +27,11 @@ The app's backup download is scoped to the signed-in owner's businesses.
 
 ## Offline checkout
 
+To install Biashara Manager on iPhone with the Biashara icon, open the install
+page from the Manager sidebar in Safari and choose **Share → Add to Home
+Screen**. The Home Screen app launches the Manager through the branded install
+page. Sync any pending offline sales before removing an older Home Screen app.
+
 The offline sales page is a separate, installable page at
 `/app/static/offline/index.html`. Each device must sign in and open the online
 Sales page first so its business and full product list are saved locally. While
