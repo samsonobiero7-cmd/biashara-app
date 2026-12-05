@@ -21,9 +21,9 @@ st.set_page_config(
 
 # ---------- Custom Mobile App Icon & PWA Manifest Links ----------
 st.markdown("""
-    <link rel="manifest" href="/app/static/manifest.json?v=2">
-    <link rel="icon" type="image/png" href="/app/static/logo.png?v=2">
-    <link rel="apple-touch-icon" sizes="180x180" href="/app/static/apple-touch-icon.png?v=2">
+    <link rel="manifest" href="/app/static/manifest.json?v=3">
+    <link rel="icon" type="image/png" href="/app/static/logo.png?v=3">
+    <link rel="apple-touch-icon" sizes="180x180" href="/app/static/apple-touch-icon.png?v=3">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="Biashara">
 """, unsafe_allow_html=True)
@@ -390,6 +390,75 @@ def get_business_products(bid, owner_email):
             ORDER BY p.product_name ASC
         """, (bid, owner_email))
         return [dict(row) for row in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def get_business_overview_data(bid, owner_email, today):
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT
+                COALESCE((
+                    SELECT SUM(s.total_amount)
+                    FROM sales s
+                    JOIN businesses b ON b.business_id = s.business_id
+                    WHERE s.business_id = %s
+                      AND b.owner_email = %s
+                      AND s.sale_date >= %s
+                      AND s.sale_date < %s + INTERVAL '1 day'
+                ), 0) AS todays_sales,
+                COALESCE((
+                    SELECT SUM(e.amount)
+                    FROM expenses e
+                    JOIN businesses b ON b.business_id = e.business_id
+                    WHERE e.business_id = %s
+                      AND b.owner_email = %s
+                      AND e.expense_date >= %s
+                      AND e.expense_date < %s + INTERVAL '1 day'
+                ), 0) AS todays_expenses
+            """,
+            (bid, owner_email, today, today, bid, owner_email, today, today),
+        )
+        totals = dict(cur.fetchone())
+
+        cur.execute(
+            """
+            SELECT v.sale_id, v.sale_day, v.sale_date, v.product_name,
+                   v.quantity, v.unit_price, v.buying_price, v.total,
+                   v.estimated_profit, v.payment_method, v.payment_reference
+            FROM daily_sales_view v
+            JOIN businesses b ON b.business_id = v.business_id
+            WHERE v.business_id = %s AND b.owner_email = %s
+            ORDER BY v.sale_date DESC
+            LIMIT 8
+            """,
+            (bid, owner_email),
+        )
+        recent_sales = [dict(row) for row in cur.fetchall()]
+        for row in recent_sales:
+            row["sale_day"] = row["sale_day"].isoformat()
+
+        cur.execute(
+            """
+            SELECT p.product_id, p.product_name, p.buying_price, p.selling_price,
+                   p.stock_quantity, p.reorder_level,
+                   p.offline_product_id::text AS offline_product_id
+            FROM products p
+            JOIN businesses b ON b.business_id = p.business_id
+            WHERE p.business_id = %s AND b.owner_email = %s
+            ORDER BY p.product_name ASC
+            """,
+            (bid, owner_email),
+        )
+        products = [dict(row) for row in cur.fetchall()]
+        return {
+            **totals,
+            "recent_sales": recent_sales,
+            "products": products,
+        }
     finally:
         conn.close()
 
@@ -827,24 +896,23 @@ def page_header(title, subtitle):
 # ============================================================
 if page == "Overview":
     page_header(t("overview_title", lang), t("overview_sub", lang, biz=biz["business_name"]))
-    today_str = date.today().isoformat()
-    all_sales = get_business_sales(biz["business_id"], owner_email)
-    all_expenses = get_business_expenses(biz["business_id"], owner_email)
-    products = get_business_products(biz["business_id"], owner_email)
-    todays_sales = [s for s in all_sales if s["sale_day"] == today_str]
-    todays_expenses = [e for e in all_expenses if e["expense_day"] == today_str]
+    overview = get_business_overview_data(
+        biz["business_id"], owner_email, date.today()
+    )
+    recent_sales = overview["recent_sales"]
+    products = overview["products"]
     low_stock = [p for p in products if p["stock_quantity"] <= p["reorder_level"]]
     a, b, c, d = st.columns(4)
-    a.metric(t("todays_sales", lang), money(sum(s["total"] for s in todays_sales)))
-    b.metric(t("todays_expenses", lang), money(sum(e["amount"] for e in todays_expenses)))
+    a.metric(t("todays_sales", lang), money(overview["todays_sales"]))
+    b.metric(t("todays_expenses", lang), money(overview["todays_expenses"]))
     c.metric(t("products_count", lang), len(products))
     d.metric(t("low_stock_items", lang), len(low_stock))
     st.write("")
     left, right = st.columns([1.4, 1], gap="large")
     with left:
         st.markdown(f"### {t('recent_sales', lang)}")
-        if all_sales:
-            df_recent = pd.DataFrame(all_sales[:8])[[
+        if recent_sales:
+            df_recent = pd.DataFrame(recent_sales)[[
                 "sale_day", "product_name", "quantity", "unit_price", "total", "payment_method"
             ]].rename(
                 columns={

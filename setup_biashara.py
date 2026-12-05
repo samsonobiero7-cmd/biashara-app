@@ -109,6 +109,26 @@ def create_biashara_database():
                 )
             """)
             cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_businesses_owner_email_id
+                ON businesses (owner_email, business_id)
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_products_business_name
+                ON products (business_id, product_name)
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_sales_business_date
+                ON sales (business_id, sale_date DESC)
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_sale_items_sale_id
+                ON sale_items (sale_id)
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_expenses_business_date
+                ON expenses (business_id, expense_date DESC)
+            """)
+            cursor.execute("""
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_unique_payment_ref
                 ON sales (business_id, payment_reference)
                 WHERE payment_reference IS NOT NULL AND BTRIM(payment_reference) <> ''
