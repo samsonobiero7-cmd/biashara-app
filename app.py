@@ -872,6 +872,16 @@ with st.sidebar:
         mime="application/json",
         use_container_width=True,
     )
+    st.link_button(
+        "Install Biashara app" if lang == "en" else "Sakinisha programu ya Biashara",
+        "./app/static/manager-install/index.html",
+        width="stretch",
+    )
+    st.caption(
+        "On iPhone, open the install page in Safari and use Share → Add to Home Screen."
+        if lang == "en"
+        else "Kwenye iPhone, fungua ukurasa wa kusakinisha katika Safari kisha uchague Share → Add to Home Screen."
+    )
     st.button("Sign out", on_click=st.logout, use_container_width=True)
 
 if not biz and page != "Businesses":

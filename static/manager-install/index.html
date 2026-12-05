@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#111813">
+    <meta name="description" content="Install Biashara Manager on your home screen.">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Biashara">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="manifest" href="./manifest.json">
+    <link rel="icon" type="image/png" href="../icon-192.png?v=3">
+    <link rel="apple-touch-icon" sizes="180x180" href="../apple-touch-icon.png?v=3">
+    <title>Biashara Manager</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        background: #111813;
+        color: #eef5ef;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        display: grid;
+        min-height: 100vh;
+        margin: 0;
+        place-items: center;
+        background:
+          radial-gradient(ellipse at 50% 35%, rgba(35, 109, 68, 0.3), transparent 55%),
+          #111813;
+      }
+
+      main {
+        width: min(100% - 36px, 360px);
+        text-align: center;
+      }
+
+      img {
+        width: 76px;
+        height: 76px;
+        border-radius: 20px;
+        box-shadow: 0 12px 34px rgba(0, 0, 0, 0.26);
+      }
+
+      h1 {
+        margin: 20px 0 8px;
+        font-size: 1.65rem;
+      }
+
+      p {
+        margin: 0;
+        color: #bac8bd;
+        line-height: 1.5;
+      }
+
+      .progress {
+        height: 4px;
+        margin: 28px auto 18px;
+        overflow: hidden;
+        border-radius: 4px;
+        background: #26342b;
+      }
+
+      .progress span {
+        display: block;
+        width: 40%;
+        height: 100%;
+        border-radius: inherit;
+        background: #69c48a;
+        animation: loading 1s ease-in-out infinite alternate;
+      }
+
+      a {
+        display: inline-block;
+        margin-top: 20px;
+        color: #9ce0b3;
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      a:focus-visible {
+        outline: 2px solid #9ce0b3;
+        outline-offset: 4px;
+      }
+
+      @keyframes loading {
+        from {
+          transform: translateX(0);
+        }
+
+        to {
+          transform: translateX(150%);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .progress span {
+          animation: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img src="../apple-touch-icon.png?v=3" alt="">
+      <h1>Biashara</h1>
+      <p id="launch-message">
+        On iPhone, tap Share, then Add to Home Screen to install Biashara.
+      </p>
+      <div id="progress" class="progress" role="progressbar" aria-label="Opening Biashara" hidden>
+        <span></span>
+      </div>
+      <p id="launch-help">When opened from your Home Screen, this will launch Manager.</p>
+      <a href="../../../">Open Biashara Manager</a>
+    </main>
+    <script>
+      const isStandalone =
+        window.navigator.standalone === true ||
+        window.matchMedia("(display-mode: standalone)").matches;
+
+      if (isStandalone) {
+        document.getElementById("launch-message").textContent =
+          "Opening your business manager…";
+        document.getElementById("launch-help").hidden = true;
+        document.getElementById("progress").hidden = false;
+        window.setTimeout(() => {
+          window.location.replace(new URL("../../../", window.location.href).href);
+        }, 350);
+      }
+    </script>
+  </body>
+</html>
