@@ -70,7 +70,16 @@ def render_theme_control(language):
             '--text-color': palette.text,
             '--border-color': palette.border
           }};
-          for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value);
+          const tokenTargets = [
+            root,
+            ...document.querySelectorAll(
+              '[data-testid="stApp"], [data-testid="stAppViewContainer"], ' +
+              '[data-testid="stSidebar"], [data-testid="stSidebarContent"]'
+            )
+          ];
+          for (const target of tokenTargets) {{
+            for (const [name, value] of Object.entries(tokens)) target.style.setProperty(name, value);
+          }}
           root.style.colorScheme = palette.color_scheme;
           const themeMeta = document.querySelector('meta[name="theme-color"]');
           if (themeMeta) themeMeta.setAttribute('content', palette.background);
@@ -181,6 +190,12 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {
 div[data-testid="stMetric"] {
   border:1px solid var(--biz-border); background:var(--biz-panel); padding:16px;
   border-radius:14px;
+}
+div[data-testid="stMetric"] [data-testid="stMetricLabel"],
+div[data-testid="stMetric"] [data-testid="stMetricLabel"] *,
+div[data-testid="stMetric"] [data-testid="stMetricValue"],
+div[data-testid="stMetric"] [data-testid="stMetricValue"] * {
+  color:var(--biz-text) !important;
 }
 .stButton > button, .stFormSubmitButton > button {
   border-radius:10px; min-height:42px; font-weight:600;
