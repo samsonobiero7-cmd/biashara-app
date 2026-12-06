@@ -1,6 +1,6 @@
 const DATABASE_NAME = "biashara-offline";
 const DATABASE_VERSION = 2;
-const THEME_STORAGE_KEY = "biashara-offline-theme-mode";
+const THEME_STORAGE_KEY = "biashara-offline-theme-mode-v2";
 const catalogStoreName = "catalogs";
 const saleStoreName = "sales";
 const productStoreName = "products";
@@ -128,7 +128,7 @@ function applyTheme(mode) {
 
 function initializeTheme() {
   const storedMode = localStorage.getItem(THEME_STORAGE_KEY);
-  const mode = storedMode === "dark" ? "dark" : "light";
+  const mode = storedMode === "light" ? "light" : "dark";
   if (storedMode !== mode) {
     localStorage.setItem(THEME_STORAGE_KEY, mode);
   }
@@ -347,15 +347,16 @@ async function selectCatalog(key) {
 async function loadCatalogs() {
   const catalogs = await getAll(catalogStoreName);
   const businessSelect = document.getElementById("business-select");
+  const loading = document.getElementById("loading-message");
   businessSelect.replaceChildren();
 
   if (catalogs.length === 0) {
     document.getElementById("setup-message").hidden = false;
+    loading.hidden = true;
     return;
   }
 
   document.getElementById("setup-message").hidden = true;
-  document.getElementById("checkout").hidden = false;
   catalogs.sort((a, b) => a.business_name.localeCompare(b.business_name));
   catalogs.forEach((catalog) => {
     const option = document.createElement("option");
@@ -368,6 +369,8 @@ async function loadCatalogs() {
   const selected = catalogs.find((catalog) => catalog.key === savedKey) || catalogs[0];
   businessSelect.value = selected.key;
   await selectCatalog(selected.key);
+  document.getElementById("checkout").hidden = false;
+  loading.hidden = true;
 }
 
 async function addItemToCart() {
@@ -473,6 +476,13 @@ async function start() {
     });
   }
 
+  document.getElementById("back-button").addEventListener("click", (event) => {
+    if (history.length > 1 && document.referrer.startsWith(window.location.origin)) {
+      event.preventDefault();
+      history.back();
+    }
+  });
+
   document.getElementById("business-select").addEventListener("change", (event) => {
     selectCatalog(event.target.value).catch((error) => {
       document.getElementById("sale-message").textContent = error.message;
@@ -494,7 +504,8 @@ async function start() {
     await loadCatalogs();
   } catch (error) {
     document.getElementById("setup-message").hidden = false;
-    document.getElementById("sale-message").textContent = error.message;
+    document.getElementById("loading-message").hidden = true;
+    document.getElementById("setup-error").textContent = error.message;
   }
 }
 
