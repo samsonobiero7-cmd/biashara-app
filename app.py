@@ -58,6 +58,29 @@ st.html("""
   upsert('meta[name="theme-color"]', 'meta', {
     name: 'theme-color', content: '#16764a'
   });
+
+  // Community Cloud adds creator and Streamlit links outside the app frame.
+  // Hide those chrome links without affecting Biashara's own navigation.
+  try {
+    const hostDocument = window.parent.document;
+    const styleId = 'biashara-hide-host-badges';
+    let style = hostDocument.getElementById(styleId);
+    if (!style) {
+      style = hostDocument.createElement('style');
+      style.id = styleId;
+      hostDocument.head.appendChild(style);
+    }
+    style.textContent = `
+      a[href*="share.streamlit.io/user/"],
+      a[href*="streamlit.io/cloud"] {
+        display: none !important;
+        visibility: hidden !important;
+        pointer-events: none !important;
+      }
+    `;
+  } catch (_) {
+    // The app remains usable if its hosting wrapper blocks parent access.
+  }
 })();
 </script>
 """, unsafe_allow_javascript=True)
@@ -1111,20 +1134,6 @@ if page == "Overview":
     b.metric(t("todays_expenses", lang), money(overview["todays_expenses"]))
     c.metric(t("products_count", lang), len(products))
     d.metric(t("low_stock_items", lang), len(low_stock))
-    st.markdown("### Quick actions" if lang == "en" else "### Vitendo vya haraka")
-    quick_actions = [
-        ("Sales", "＋ Record a sale" if lang == "en" else "＋ Rekodi mauzo"),
-        ("Products", "📦 Products & stock" if lang == "en" else "📦 Bidhaa na stoo"),
-        ("Expenses", "＋ Add expense" if lang == "en" else "＋ Ongeza matumizi"),
-        ("Restocks", "＋ Restock stock" if lang == "en" else "＋ Ongeza stoo"),
-    ]
-    for row_start in range(0, len(quick_actions), 2):
-        quick_action_cols = st.columns(2)
-        for col, (page_name, label) in zip(
-            quick_action_cols, quick_actions[row_start:row_start + 2]
-        ):
-            with col:
-                st.html(route_button_html(page_name, label), width="stretch")
     st.write("")
     left, right = st.columns([1.4, 1], gap="large")
     with left:
