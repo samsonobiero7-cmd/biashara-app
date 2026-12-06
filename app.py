@@ -16,7 +16,7 @@ st.set_page_config(
     page_title="Biashara | Business Manager",
     page_icon="logo.png",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
 # ---------- Custom Mobile App Icon & PWA Manifest Links ----------
@@ -959,7 +959,6 @@ with st.sidebar:
     lang = "en" if lang_choice == "English" else "sw"
     st.session_state.lang = lang
 
-    st.caption(t("tagline", lang))
     st.divider()
     if businesses:
         biz_map = {b["business_name"]: b for b in businesses}
@@ -992,8 +991,6 @@ with st.sidebar:
         label_visibility="collapsed",
     )
     st.divider()
-    st.caption(t("sidebar_footer_1", lang))
-    st.caption(t("sidebar_footer_2", lang))
     st.download_button(
         "Download my data backup",
         data=lambda: operations.get_owner_backup(owner_email),
@@ -1006,16 +1003,28 @@ with st.sidebar:
         "./app/static/manager-install/index.html",
         width="stretch",
     )
-    st.caption(
-        "On iPhone, open the install page in Safari and use Share → Add to Home Screen."
-        if lang == "en"
-        else "Kwenye iPhone, fungua ukurasa wa kusakinisha katika Safari kisha uchague Share → Add to Home Screen."
-    )
     st.button("Sign out", on_click=st.logout, use_container_width=True)
 
 if not biz and page != "Businesses":
     st.warning(t("warn_no_biz", lang))
     st.stop()
+
+
+def navigate_from_main_menu():
+    st.session_state["biashara_page"] = st.session_state["main_service_nav"]
+
+
+# Keep the service switcher on the main screen so mobile users can change
+# sections without opening the sidebar or relying on browser history.
+if st.session_state.get("main_service_nav") != page:
+    st.session_state["main_service_nav"] = page
+st.selectbox(
+    "Go to a service" if lang == "en" else "Nenda kwenye huduma",
+    list(page_labels),
+    format_func=lambda page_name: page_labels[page_name],
+    key="main_service_nav",
+    on_change=navigate_from_main_menu,
+)
 
 
 # ---------- Header Helper ----------
