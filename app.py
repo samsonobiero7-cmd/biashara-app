@@ -1011,7 +1011,9 @@ if not biz and page != "Businesses":
 
 
 def navigate_from_main_menu():
-    st.session_state["biashara_page"] = st.session_state["main_service_nav"]
+    selected_page = st.session_state["main_service_nav"]
+    st.query_params["biashara_page"] = page_labels[selected_page]
+    st.session_state["biashara_page"] = selected_page
 
 
 # Keep the service switcher on the main screen so mobile users can change
