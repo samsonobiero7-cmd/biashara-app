@@ -268,11 +268,13 @@ function renderCart() {
   document.getElementById("save-sale").disabled = cart.length === 0;
 }
 
-async function renderPendingCount() {
-  const [sales, products] = await Promise.all([
-    getAll(saleStoreName),
-    getAll(productStoreName),
-  ]);
+async function renderPendingCount(sales = null, products = null) {
+  if (sales === null || products === null) {
+    [sales, products] = await Promise.all([
+      getAll(saleStoreName),
+      getAll(productStoreName),
+    ]);
+  }
   const pending = sales.filter(
     (sale) =>
       sale.owner_email === activeCatalog.owner_email &&
@@ -345,7 +347,24 @@ async function selectCatalog(key) {
 }
 
 async function loadCatalogs() {
-  const catalogs = await getAll(catalogStoreName);
+  const database = await openDatabase();
+  let catalogs;
+  let sales;
+  let products;
+  try {
+    const transaction = database.transaction(
+      [catalogStoreName, saleStoreName, productStoreName],
+      "readonly",
+    );
+    [catalogs, sales, products] = await Promise.all([
+      requestResult(transaction.objectStore(catalogStoreName).getAll()),
+      requestResult(transaction.objectStore(saleStoreName).getAll()),
+      requestResult(transaction.objectStore(productStoreName).getAll()),
+    ]);
+  } finally {
+    database.close();
+  }
+
   const businessSelect = document.getElementById("business-select");
   const loading = document.getElementById("loading-message");
   businessSelect.replaceChildren();
@@ -368,7 +387,11 @@ async function loadCatalogs() {
   const savedKey = localStorage.getItem("biashara-offline-catalog");
   const selected = catalogs.find((catalog) => catalog.key === savedKey) || catalogs[0];
   businessSelect.value = selected.key;
-  await selectCatalog(selected.key);
+  activeCatalog = selected;
+  localStorage.setItem("biashara-offline-catalog", selected.key);
+  renderProducts();
+  renderCart();
+  await renderPendingCount(sales, products);
   document.getElementById("checkout").hidden = false;
   loading.hidden = true;
 }
