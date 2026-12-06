@@ -786,12 +786,12 @@ def sync_offline_sales(business, products, lang):
         st.error("Offline sales need attention: " + " ".join(errors))
 
 
-def get_business_sales(bid, owner_email, day_str=None):
+def get_business_sales(bid, owner_email, day_str=None, limit=None, offset=0):
     conn = get_conn()
     try:
         cur = conn.cursor()
         if day_str:
-            cur.execute("""
+            query = """
                 SELECT sale_id, sale_day, sale_date, product_name, quantity,
                        unit_price, buying_price, total, estimated_profit,
                        payment_method, payment_reference
@@ -799,9 +799,10 @@ def get_business_sales(bid, owner_email, day_str=None):
                 JOIN businesses b ON b.business_id = v.business_id
                 WHERE v.business_id = %s AND b.owner_email = %s AND v.sale_day = %s
                 ORDER BY sale_date DESC
-            """, (bid, owner_email, date.fromisoformat(day_str)))
+            """
+            params = (bid, owner_email, date.fromisoformat(day_str))
         else:
-            cur.execute("""
+            query = """
                 SELECT sale_id, sale_day, sale_date, product_name, quantity,
                        unit_price, buying_price, total, estimated_profit,
                        payment_method, payment_reference
@@ -809,7 +810,12 @@ def get_business_sales(bid, owner_email, day_str=None):
                 JOIN businesses b ON b.business_id = v.business_id
                 WHERE v.business_id = %s AND b.owner_email = %s
                 ORDER BY sale_date DESC
-            """, (bid, owner_email))
+            """
+            params = (bid, owner_email)
+        if limit is not None:
+            query += " LIMIT %s OFFSET %s"
+            params += (int(limit) + 1, max(0, int(offset)))
+        cur.execute(query, params)
         rows = [dict(row) for row in cur.fetchall()]
         for row in rows:
             row["sale_day"] = row["sale_day"].isoformat()
@@ -818,13 +824,14 @@ def get_business_sales(bid, owner_email, day_str=None):
         conn.close()
 
 
-def get_business_expenses(bid, owner_email, day_str=None):
+def get_business_expenses(bid, owner_email, day_str=None, limit=None, offset=0):
     conn = get_conn()
     try:
         cur = conn.cursor()
-        query = """
+        total_column = ", SUM(e.amount) OVER() AS business_total" if limit is not None and not day_str else ""
+        query = f"""
             SELECT e.expense_id, e.expense_date::date AS expense_day,
-                   e.expense_date, e.category, e.amount, e.description
+                   e.expense_date, e.category, e.amount, e.description{total_column}
             FROM expenses e
             JOIN businesses b ON b.business_id = e.business_id
             WHERE e.business_id = %s AND b.owner_email = %s
@@ -837,7 +844,11 @@ def get_business_expenses(bid, owner_email, day_str=None):
                 AND e.expense_date < %s + INTERVAL '1 day'
             """
             params += (chosen_day, chosen_day)
-        cur.execute(query + " ORDER BY e.expense_date DESC", params)
+        query += " ORDER BY e.expense_date DESC"
+        if limit is not None:
+            query += " LIMIT %s OFFSET %s"
+            params += (int(limit) + 1, max(0, int(offset)))
+        cur.execute(query, params)
         rows = [dict(row) for row in cur.fetchall()]
         for row in rows:
             row["expense_day"] = row["expense_day"].isoformat()
@@ -1303,13 +1314,22 @@ elif page == "Sales":
                         )
                         if sale_id:
                             get_business_products.clear()
+                            st.session_state[f"sales_history_page_{biz['business_id']}"] = 0
                             st.success(f"Sale #{sale_id} recorded successfully! Total: {money(total)} ({payment_method})" if lang == "en" else f"Mauzo #{sale_id} yamerekodiwa! Jumla: {money(total)} ({payment_method})")
                             st.rerun()
                         else:
                             st.error("Could not record sale. Please verify stock levels." if lang == "en" else "Imeshindikana kurekodi mauzo. Hakikisha stoo ipo.")
     with right:
         st.markdown(f"### {t('recent_sales', lang)}")
-        sales = get_business_sales(biz["business_id"], owner_email)
+        sales_page_key = f"sales_history_page_{biz['business_id']}"
+        sales_page = int(st.session_state.get(sales_page_key, 0))
+        history_page_size = 50
+        sales = get_business_sales(
+            biz["business_id"], owner_email,
+            limit=history_page_size, offset=sales_page * history_page_size,
+        )
+        sales_has_more = len(sales) > history_page_size
+        sales = sales[:history_page_size]
         if sales:
             df_sales = pd.DataFrame(sales)[[
                 "sale_day", "product_name", "quantity", "unit_price", "total", "payment_method", "payment_reference"
@@ -1327,6 +1347,25 @@ elif page == "Sales":
             st.dataframe(df_sales, use_container_width=True, hide_index=True)
         else:
             st.info("Your recorded sales will appear here." if lang == "en" else "Mauzo yako yaliyorekodiwa yataonekana hapa.")
+        if sales_page > 0 or sales_has_more:
+            previous_col, page_col, next_col = st.columns([1, 1, 1])
+            if previous_col.button(
+                "← Previous" if lang == "en" else "← Nyuma",
+                key=f"sales_previous_{biz['business_id']}",
+                disabled=sales_page == 0,
+                use_container_width=True,
+            ):
+                st.session_state[sales_page_key] = sales_page - 1
+                st.rerun()
+            page_col.caption((f"Page {sales_page + 1}" if lang == "en" else f"Ukurasa {sales_page + 1}"))
+            if next_col.button(
+                "Next →" if lang == "en" else "Mbele →",
+                key=f"sales_next_{biz['business_id']}",
+                disabled=not sales_has_more,
+                use_container_width=True,
+            ):
+                st.session_state[sales_page_key] = sales_page + 1
+                st.rerun()
 
 # ============================================================
 # 5. EXPENSES
@@ -1355,13 +1394,23 @@ elif page == "Expenses":
                         description=description.strip(),
                         owner_email=owner_email,
                     )
+                    st.session_state[f"expenses_history_page_{biz['business_id']}"] = 0
                     st.success("Expense saved." if lang == "en" else "Matumizi yamehifadhiwa.")
                     st.rerun()
     with right:
-        expenses = get_business_expenses(biz["business_id"], owner_email)
+        expenses_page_key = f"expenses_history_page_{biz['business_id']}"
+        expenses_page = int(st.session_state.get(expenses_page_key, 0))
+        history_page_size = 50
+        expenses = get_business_expenses(
+            biz["business_id"], owner_email,
+            limit=history_page_size, offset=expenses_page * history_page_size,
+        )
+        expenses_has_more = len(expenses) > history_page_size
+        expenses_total = float(expenses[0]["business_total"]) if expenses else 0.0
+        expenses = expenses[:history_page_size]
         st.markdown(f"### {t('exp_history', lang)}")
         if expenses:
-            st.metric(t("total_rec_exp", lang), money(sum(e["amount"] for e in expenses)))
+            st.metric(t("total_rec_exp", lang), money(expenses_total))
             df_exp = pd.DataFrame(expenses)[["expense_day", "description", "category", "amount"]].rename(
                 columns={
                     "expense_day": "Date" if lang == "en" else "Tarehe",
@@ -1373,6 +1422,25 @@ elif page == "Expenses":
             st.dataframe(df_exp, use_container_width=True, hide_index=True)
         else:
             st.info("No expenses recorded yet." if lang == "en" else "Hakuna matumizi yaliyorekodiwa bado.")
+        if expenses_page > 0 or expenses_has_more:
+            previous_col, page_col, next_col = st.columns([1, 1, 1])
+            if previous_col.button(
+                "← Previous" if lang == "en" else "← Nyuma",
+                key=f"expenses_previous_{biz['business_id']}",
+                disabled=expenses_page == 0,
+                use_container_width=True,
+            ):
+                st.session_state[expenses_page_key] = expenses_page - 1
+                st.rerun()
+            page_col.caption((f"Page {expenses_page + 1}" if lang == "en" else f"Ukurasa {expenses_page + 1}"))
+            if next_col.button(
+                "Next →" if lang == "en" else "Mbele →",
+                key=f"expenses_next_{biz['business_id']}",
+                disabled=not expenses_has_more,
+                use_container_width=True,
+            ):
+                st.session_state[expenses_page_key] = expenses_page + 1
+                st.rerun()
 
 # ============================================================
 # 6. SUPPLIER RESTOCKS
