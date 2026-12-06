@@ -20,13 +20,45 @@ st.set_page_config(
 )
 
 # ---------- Custom Mobile App Icon & PWA Manifest Links ----------
-st.markdown("""
-    <link rel="manifest" href="/app/static/manifest.json?v=3">
-    <link rel="icon" type="image/png" href="/app/static/logo.png?v=3">
-    <link rel="apple-touch-icon" sizes="180x180" href="/app/static/apple-touch-icon.png?v=3">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-title" content="Biashara">
-""", unsafe_allow_html=True)
+# These tags must be in the document head for browsers to use Biashara's
+# manifest and icons when adding the app to a home screen. st.markdown places
+# HTML in the body, so use trusted JavaScript to update the real document head.
+st.html("""
+<script>
+(() => {
+  const upsert = (selector, tag, attributes) => {
+    let element = document.head.querySelector(selector);
+    if (!element) {
+      element = document.createElement(tag);
+      document.head.appendChild(element);
+    }
+    for (const [name, value] of Object.entries(attributes)) {
+      element.setAttribute(name, value);
+    }
+  };
+
+  upsert('link[rel="manifest"]', 'link', {
+    rel: 'manifest', href: '/app/static/manifest.json?v=4'
+  });
+  upsert('link[rel="icon"]', 'link', {
+    rel: 'icon', type: 'image/png', href: '/app/static/icon-192.png?v=4'
+  });
+  upsert('link[rel="apple-touch-icon"]', 'link', {
+    rel: 'apple-touch-icon', sizes: '180x180',
+    href: '/app/static/apple-touch-icon.png?v=4'
+  });
+  upsert('meta[name="apple-mobile-web-app-capable"]', 'meta', {
+    name: 'apple-mobile-web-app-capable', content: 'yes'
+  });
+  upsert('meta[name="apple-mobile-web-app-title"]', 'meta', {
+    name: 'apple-mobile-web-app-title', content: 'Biashara'
+  });
+  upsert('meta[name="theme-color"]', 'meta', {
+    name: 'theme-color', content: '#16764a'
+  });
+})();
+</script>
+""", unsafe_allow_javascript=True)
 
 # ---------- Forest-Green & Clean Card Styling (Light/Dark Mode Compatible) ----------
 st.markdown("""
@@ -358,6 +390,7 @@ def money(value):
 
 
 # ---------- Database Helper Queries ----------
+@st.cache_data(ttl=10, show_spinner=False)
 def get_all_businesses(owner_email):
     conn = get_conn()
     try:
@@ -376,6 +409,7 @@ def get_all_businesses(owner_email):
         conn.close()
 
 
+@st.cache_data(ttl=3, show_spinner=False)
 def get_business_products(bid, owner_email):
     conn = get_conn()
     try:
@@ -600,6 +634,7 @@ def sync_offline_sales(business, products, lang):
         accepted_product_ids.add(client_product_id)
 
     if accepted_product_ids:
+        get_business_products.clear()
         st.session_state["offline_ack_product_ids"] = sorted(
             ack_product_ids | accepted_product_ids
         )
@@ -735,6 +770,7 @@ def sync_offline_sales(business, products, lang):
         accepted_ids.add(client_sale_id)
 
     if accepted_ids:
+        get_business_products.clear()
         st.session_state["offline_ack_ids"] = sorted(ack_ids | accepted_ids)
         refreshed_products = get_business_products(bid, owner_email)
         has_negative_stock = any(
@@ -782,18 +818,26 @@ def get_business_sales(bid, owner_email, day_str=None):
         conn.close()
 
 
-def get_business_expenses(bid, owner_email):
+def get_business_expenses(bid, owner_email, day_str=None):
     conn = get_conn()
     try:
         cur = conn.cursor()
-        cur.execute("""
+        query = """
             SELECT e.expense_id, e.expense_date::date AS expense_day,
                    e.expense_date, e.category, e.amount, e.description
             FROM expenses e
             JOIN businesses b ON b.business_id = e.business_id
             WHERE e.business_id = %s AND b.owner_email = %s
-            ORDER BY e.expense_date DESC
-        """, (bid, owner_email))
+        """
+        params = (bid, owner_email)
+        if day_str:
+            chosen_day = date.fromisoformat(day_str)
+            query += """
+                AND e.expense_date >= %s
+                AND e.expense_date < %s + INTERVAL '1 day'
+            """
+            params += (chosen_day, chosen_day)
+        cur.execute(query + " ORDER BY e.expense_date DESC", params)
         rows = [dict(row) for row in cur.fetchall()]
         for row in rows:
             row["expense_day"] = row["expense_day"].isoformat()
@@ -816,6 +860,77 @@ def get_business_summary(bid, owner_email):
         )
         row = cur.fetchone()
         return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def get_business_report_data(bid, owner_email):
+    """Fetch compact chart aggregates instead of every historical transaction."""
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT total_revenue, total_expenses, total_restock_cost
+            FROM daily_business_summary
+            WHERE business_id = %s AND owner_email = %s
+            """,
+            (bid, owner_email),
+        )
+        summary = cur.fetchone()
+
+        cur.execute(
+            """
+            SELECT sale_day, product_name, payment_method,
+                   SUM(total) AS total,
+                   SUM(estimated_profit) AS estimated_profit,
+                   GROUPING(sale_day, product_name, payment_method) AS group_mask
+            FROM daily_sales_view
+            WHERE business_id = %s
+            GROUP BY GROUPING SETS (
+                (sale_day), (product_name), (payment_method), ()
+            )
+            """,
+            (bid,),
+        )
+        daily_sales = []
+        top_products = []
+        payment_methods = []
+        total_profit = 0.0
+        for row in cur.fetchall():
+            row = dict(row)
+            if row["group_mask"] == 3:
+                daily_sales.append(row)
+            elif row["group_mask"] == 5:
+                top_products.append(row)
+            elif row["group_mask"] == 6:
+                payment_methods.append(row)
+            elif row["group_mask"] == 7:
+                total_profit = row["estimated_profit"] or 0.0
+        daily_sales.sort(key=lambda row: row["sale_day"])
+        top_products.sort(key=lambda row: row["total"], reverse=True)
+        payment_methods.sort(key=lambda row: row["payment_method"])
+
+        cur.execute(
+            """
+            SELECT category, SUM(amount) AS amount
+            FROM expenses
+            WHERE business_id = %s
+            GROUP BY category
+            ORDER BY category
+            """,
+            (bid,),
+        )
+        expenses_by_category = [dict(row) for row in cur.fetchall()]
+
+        return {
+            "summary": dict(summary) if summary else None,
+            "daily_sales": daily_sales,
+            "top_products": top_products,
+            "payment_methods": payment_methods,
+            "expenses_by_category": expenses_by_category,
+            "total_profit": total_profit,
+        }
     finally:
         conn.close()
 
@@ -1004,6 +1119,7 @@ elif page == "Businesses":
                         business_type=kind,
                         owner_email=owner_email,
                     )
+                    get_all_businesses.clear()
                     st.session_state.active_business = name.strip()
                     st.success(f"{name.strip()} has been added (ID: {new_id})." if lang == "en" else f"{name.strip()} imeongezwa (ID: {new_id}).")
                     st.rerun()
@@ -1075,6 +1191,7 @@ elif page == "Products":
                         reorder_level=reorder,
                         custom_fields=extras if extras else None
                     )
+                    get_business_products.clear()
                     st.success(f"'{name.strip()}' saved to database." if lang == "en" else f"'{name.strip()}' imehifadhiwa.")
                     st.rerun()
     with tab3:
@@ -1185,6 +1302,7 @@ elif page == "Sales":
                             lang=lang
                         )
                         if sale_id:
+                            get_business_products.clear()
                             st.success(f"Sale #{sale_id} recorded successfully! Total: {money(total)} ({payment_method})" if lang == "en" else f"Mauzo #{sale_id} yamerekodiwa! Jumla: {money(total)} ({payment_method})")
                             st.rerun()
                         else:
@@ -1292,6 +1410,7 @@ elif page == "Restocks":
                     owner_email=owner_email,
                     lang=lang
                 )
+                get_business_products.clear()
                 st.success(f"Added {qty_added:g} packs/items of {chosen_name} to stock." if lang == "en" else f"Zimeongezwa pakiti/vipande {qty_added:g} vya {chosen_name} kwenye stoo.")
                 st.rerun()
 
@@ -1303,7 +1422,7 @@ elif page == "Daily records":
     chosen_date = st.date_input(t("choose_date", lang), value=date.today())
     ds = chosen_date.isoformat()
     sales = get_business_sales(biz["business_id"], owner_email, day_str=ds)
-    expenses = [e for e in get_business_expenses(biz["business_id"], owner_email) if e["expense_day"] == ds]
+    expenses = get_business_expenses(biz["business_id"], owner_email, day_str=ds)
     sales_sum = sum(s["total"] for s in sales)
     exp_sum = sum(e["amount"] for e in expenses)
     a, b, c = st.columns(3)
@@ -1348,40 +1467,43 @@ elif page == "Daily records":
 # ============================================================
 elif page == "Reports":
     page_header(t("reports_title", lang), t("reports_sub", lang, biz=biz["business_name"]))
-    summary = get_business_summary(biz["business_id"], owner_email)
-    sales = get_business_sales(biz["business_id"], owner_email)
-    expenses = get_business_expenses(biz["business_id"], owner_email)
-    total_sales = summary.get("total_revenue", 0.0) if summary else sum(s["total"] for s in sales)
-    total_expenses = summary.get("total_expenses", 0.0) if summary else sum(e["amount"] for e in expenses)
+    report_data = get_business_report_data(biz["business_id"], owner_email)
+    summary = report_data["summary"]
+    daily_sales = report_data["daily_sales"]
+    top_products_data = report_data["top_products"]
+    payment_methods_data = report_data["payment_methods"]
+    expenses_by_category = report_data["expenses_by_category"]
+    total_sales = summary.get("total_revenue", 0.0) if summary else sum(row["total"] for row in daily_sales)
+    total_expenses = summary.get("total_expenses", 0.0) if summary else sum(row["amount"] for row in expenses_by_category)
     total_restocks = summary.get("total_restock_cost", 0.0) if summary else 0.0
     total_sales = total_sales if total_sales is not None else 0.0
     total_expenses = total_expenses if total_expenses is not None else 0.0
     total_restocks = total_restocks if total_restocks is not None else 0.0
-    total_profit = sum(s["estimated_profit"] for s in sales) if sales else 0.0
+    total_profit = report_data["total_profit"]
     a, b, c, d = st.columns(4)
     a.metric(t("total_sales_rev", lang), money(total_sales))
     b.metric(t("est_gross_profit", lang), money(total_profit))
     c.metric(t("total_expenses", lang), money(total_expenses))
     d.metric(t("net_cash_pos", lang), money(total_sales - total_expenses - total_restocks))
-    if sales:
+    if daily_sales:
         st.markdown("### Daily sales trend" if lang == "en" else "### Mwenendo wa mauzo ya kila siku")
-        daily = pd.DataFrame(sales).groupby("sale_day", as_index=False)["total"].sum()
+        daily = pd.DataFrame(daily_sales)[["sale_day", "total"]]
         st.line_chart(daily.set_index("sale_day"))
         col_l, col_r = st.columns(2)
         with col_l:
             st.markdown("### Top selling products" if lang == "en" else "### Bidhaa zinazouzwa zaidi")
-            top_prods = pd.DataFrame(sales).groupby("product_name", as_index=False)["total"].sum().sort_values("total", ascending=False)
-            st.bar_chart(top_prods.set_index("product_name"))
+            top_prods = pd.DataFrame(top_products_data).set_index("product_name")[["total"]]
+            st.bar_chart(top_prods)
         with col_r:
             st.markdown("### Sales by Payment Method" if lang == "en" else "### Mauzo kwa njia ya malipo")
-            pay_methods = pd.DataFrame(sales).groupby("payment_method", as_index=False)["total"].sum()
-            st.bar_chart(pay_methods.set_index("payment_method"))
+            pay_methods = pd.DataFrame(payment_methods_data).set_index("payment_method")[["total"]]
+            st.bar_chart(pay_methods)
     else:
         st.info("Once you record sales, your charts and insights will appear here." if lang == "en" else "Ukirekodi mauzo, chati na takwimu zitaonekana hapa.")
-    if expenses:
+    if expenses_by_category:
         st.markdown("### Expenses by category" if lang == "en" else "### Matumizi kwa makundi")
-        expdf = pd.DataFrame(expenses).groupby("category", as_index=False)["amount"].sum()
-        st.bar_chart(expdf.set_index("category"))
+        expdf = pd.DataFrame(expenses_by_category).set_index("category")[["amount"]]
+        st.bar_chart(expdf)
 
 st.divider()
 st.caption(t("footer_caption", lang))
