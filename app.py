@@ -1349,4 +1349,161 @@ elif page == "Expenses":
                     st.error("Enter a description and an amount greater than zero." if lang == "en" else "Weka maelezo na kiasi zaidi ya sifuri.")
                 else:
                     operations.record_expense(
-       
+                        business_id=biz["business_id"],
+                        category=category,
+                        amount=amount,
+                        description=description.strip(),
+                        owner_email=owner_email,
+                    )
+                    st.success("Expense saved." if lang == "en" else "Matumizi yamehifadhiwa.")
+                    st.rerun()
+    with right:
+        expenses = get_business_expenses(biz["business_id"], owner_email)
+        st.markdown(f"### {t('exp_history', lang)}")
+        if expenses:
+            st.metric(t("total_rec_exp", lang), money(sum(e["amount"] for e in expenses)))
+            df_exp = pd.DataFrame(expenses)[["expense_day", "description", "category", "amount"]].rename(
+                columns={
+                    "expense_day": "Date" if lang == "en" else "Tarehe",
+                    "description": "Description" if lang == "en" else "Maelezo",
+                    "category": "Category" if lang == "en" else "Kundi",
+                    "amount": "Amount (KSh)" if lang == "en" else "Kiasi (KSh)"
+                }
+            )
+            st.dataframe(df_exp, use_container_width=True, hide_index=True)
+        else:
+            st.info("No expenses recorded yet." if lang == "en" else "Hakuna matumizi yaliyorekodiwa bado.")
+
+# ============================================================
+# 6. SUPPLIER RESTOCKS
+# ============================================================
+elif page == "Restocks":
+    page_header(t("restock_title", lang), t("restock_sub", lang))
+    products = get_business_products(biz["business_id"], owner_email)
+    if not products:
+        st.info("Add products under **📦 Products & stock** before recording restocks." if lang == "en" else "Ongeza bidhaa chini ya **📦 Bidhaa na stoo** kwanza.")
+    else:
+        product_map = {p["product_name"]: p for p in products}
+        chosen_name = st.selectbox(t("select_prod_restock", lang), list(product_map.keys()))
+        chosen_p = product_map[chosen_name]
+        with st.form("restock_form", clear_on_submit=True):
+            c1, c2 = st.columns(2)
+            qty_added = c1.number_input(t("qty_received", lang), min_value=1.0, value=10.0, step=1.0)
+            buy_cost = c2.number_input(
+                t("buying_price", lang),
+                min_value=0.0,
+                value=float(chosen_p["buying_price"]),
+                step=1.0
+            )
+            notes = st.text_input(t("delivery_note", lang), placeholder="e.g. Wholesale delivery")
+            submit = st.form_submit_button(t("confirm_restock_btn", lang), type="primary")
+            if submit:
+                operations.record_purchase(
+                    business_id=biz["business_id"],
+                    supplier_id=None,
+                    purchase_items_list=[{
+                        "product_id": chosen_p["product_id"],
+                        "quantity_added": qty_added,
+                        "unit_buying_price": buy_cost
+                    }],
+                    notes=notes.strip(),
+                    owner_email=owner_email,
+                    lang=lang
+                )
+                get_business_products.clear()
+                st.success(f"Added {qty_added:g} packs/items of {chosen_name} to stock." if lang == "en" else f"Zimeongezwa pakiti/vipande {qty_added:g} vya {chosen_name} kwenye stoo.")
+                st.rerun()
+
+# ============================================================
+# 7. DAILY RECORDS
+# ============================================================
+elif page == "Daily records":
+    page_header(t("daily_title", lang), t("daily_sub", lang))
+    chosen_date = st.date_input(t("choose_date", lang), value=date.today())
+    ds = chosen_date.isoformat()
+    sales = get_business_sales(biz["business_id"], owner_email, day_str=ds)
+    expenses = get_business_expenses(biz["business_id"], owner_email, day_str=ds)
+    sales_sum = sum(s["total"] for s in sales)
+    exp_sum = sum(e["amount"] for e in expenses)
+    a, b, c = st.columns(3)
+    a.metric(t("sales_on_date", lang), money(sales_sum))
+    b.metric(t("exp_on_date", lang), money(exp_sum))
+    c.metric(t("sales_less_exp", lang), money(sales_sum - exp_sum))
+    st.caption("This is a daily cashflow summary. Inventory restock costs and credit balances are tracked separately." if lang == "en" else "Huu ni muhtasari wa mtiririko wa fedha wa siku.")
+    with st.expander("See sales for this date" if lang == "en" else "Angalia mauzo ya tarehe hii", expanded=True):
+        if sales:
+            sales_df = pd.DataFrame(sales)[
+                ["sale_date", "product_name", "quantity", "unit_price", "total", "payment_method", "payment_reference"]
+            ].rename(
+                columns={
+                    "sale_date": t("sales_col_date", lang),
+                    "product_name": t("sales_col_product", lang),
+                    "quantity": t("sales_col_quantity", lang),
+                    "unit_price": t("sales_col_unit_price", lang),
+                    "total": t("sales_col_total", lang),
+                    "payment_method": t("sales_col_payment", lang),
+                    "payment_reference": t("sales_col_payment_reference", lang),
+                }
+            )
+            st.dataframe(
+                sales_df,
+                use_container_width=True,
+                hide_index=True
+            )
+        else:
+            st.write("No sales recorded on this date." if lang == "en" else "Hakuna mauzo yaliyorekodiwa tarehe hii.")
+    with st.expander("See expenses for this date" if lang == "en" else "Angalia matumizi ya tarehe hii", expanded=True):
+        if expenses:
+            st.dataframe(
+                pd.DataFrame(expenses)[["expense_date", "category", "description", "amount"]],
+                use_container_width=True,
+                hide_index=True
+            )
+        else:
+            st.write("No expenses recorded on this date." if lang == "en" else "Hakuna matumizi yaliyorekodiwa tarehe hii.")
+
+# ============================================================
+# 8. REPORTS
+# ============================================================
+elif page == "Reports":
+    page_header(t("reports_title", lang), t("reports_sub", lang, biz=biz["business_name"]))
+    report_data = get_business_report_data(biz["business_id"], owner_email)
+    summary = report_data["summary"]
+    daily_sales = report_data["daily_sales"]
+    top_products_data = report_data["top_products"]
+    payment_methods_data = report_data["payment_methods"]
+    expenses_by_category = report_data["expenses_by_category"]
+    total_sales = summary.get("total_revenue", 0.0) if summary else sum(row["total"] for row in daily_sales)
+    total_expenses = summary.get("total_expenses", 0.0) if summary else sum(row["amount"] for row in expenses_by_category)
+    total_restocks = summary.get("total_restock_cost", 0.0) if summary else 0.0
+    total_sales = total_sales if total_sales is not None else 0.0
+    total_expenses = total_expenses if total_expenses is not None else 0.0
+    total_restocks = total_restocks if total_restocks is not None else 0.0
+    total_profit = report_data["total_profit"]
+    a, b, c, d = st.columns(4)
+    a.metric(t("total_sales_rev", lang), money(total_sales))
+    b.metric(t("est_gross_profit", lang), money(total_profit))
+    c.metric(t("total_expenses", lang), money(total_expenses))
+    d.metric(t("net_cash_pos", lang), money(total_sales - total_expenses - total_restocks))
+    if daily_sales:
+        st.markdown("### Daily sales trend" if lang == "en" else "### Mwenendo wa mauzo ya kila siku")
+        daily = pd.DataFrame(daily_sales)[["sale_day", "total"]]
+        st.line_chart(daily.set_index("sale_day"))
+        col_l, col_r = st.columns(2)
+        with col_l:
+            st.markdown("### Top selling products" if lang == "en" else "### Bidhaa zinazouzwa zaidi")
+            top_prods = pd.DataFrame(top_products_data).set_index("product_name")[["total"]]
+            st.bar_chart(top_prods)
+        with col_r:
+            st.markdown("### Sales by Payment Method" if lang == "en" else "### Mauzo kwa njia ya malipo")
+            pay_methods = pd.DataFrame(payment_methods_data).set_index("payment_method")[["total"]]
+            st.bar_chart(pay_methods)
+    else:
+        st.info("Once you record sales, your charts and insights will appear here." if lang == "en" else "Ukirekodi mauzo, chati na takwimu zitaonekana hapa.")
+    if expenses_by_category:
+        st.markdown("### Expenses by category" if lang == "en" else "### Matumizi kwa makundi")
+        expdf = pd.DataFrame(expenses_by_category).set_index("category")[["amount"]]
+        st.bar_chart(expdf)
+
+st.divider()
+st.caption(t("footer_caption", lang))
