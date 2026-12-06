@@ -1,1364 +1,304 @@
-import streamlit as st
-import pandas as pd
-from datetime import date
-import hashlib
-from pathlib import Path
-import psycopg
-import setup_biashara
-import operations
-from translations import get_text
-from streamlit.errors import StreamlitSecretNotFoundError
-
-# ------------------------------------------------------------
-# BIASHARA ‚Äî PostgreSQL-Backed Business Manager & POS
-# ------------------------------------------------------------
-st.set_page_config(
-    page_title="Biashara | Business Manager",
-    page_icon="logo.png",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
-
-# ---------- Custom Mobile App Icon & PWA Manifest Links ----------
-st.markdown("""
-    <link rel="manifest" href="/app/static/manifest.json?v=3">
-    <link rel="icon" type="image/png" href="/app/static/logo.png?v=3">
-    <link rel="apple-touch-icon" sizes="180x180" href="/app/static/apple-touch-icon.png?v=3">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-title" content="Biashara">
-""", unsafe_allow_html=True)
-
-# ---------- Forest-Green & Clean Card Styling (Light/Dark Mode Compatible) ----------
-st.markdown("""
-<style>
-:root { --green:#16764a; }
-.block-container { padding-top:1.5rem; padding-bottom:3rem; max-width:1500px; }
-div[data-testid="stMetric"] {
-  border:1px solid rgba(128, 128, 128, 0.25); padding:16px;
-  border-radius:14px;
-}
-.stButton > button, .stFormSubmitButton > button {
-  border-radius:10px; min-height:42px; font-weight:600;
-}
-.stButton > button[kind="primary"], .stFormSubmitButton > button[kind="primary"] {
-  background:#16764a !important; border-color:#16764a !important; color:white !important;
-}
-/* Ensure button labels remain crisp white in both light and dark mode */
-.stButton > button,
-[data-testid="stFormSubmitButton"] > button {
-    background-color: #0E763F !important;
-    color: #FFFFFF !important;
-    border: none !important;
-}
-.stButton > button:hover,
-[data-testid="stFormSubmitButton"] > button:hover {
-    background-color: #0B5D32 !important;
-    color: #FFFFFF !important;
-}
-.stButton > button p,
-[data-testid="stFormSubmitButton"] > button p {
-    color: #FFFFFF !important;
-}
-.small-muted { color:#718078 !important; font-size:0.88rem; }
-div[data-testid="stDataFrame"] { border-radius:12px; }
-[data-testid="stToolbarActions"] { display:none !important; }
-[data-testid="stFooter"], [data-testid="stStatusWidget"] { display:none !important; }
-footer { display:none !important; }
-</style>
-""", unsafe_allow_html=True)
-
-# ---------- Bilingual Translation Helper ----------
-UI_STRINGS = {
-    "en": {
-        "tagline": "Your business, made simpler.",
-        "current_biz": "CURRENT BUSINESS",
-        "add_first_biz": "Add your first business to get started.",
-        "sidebar_footer_1": "Simple tools for everyday business.",
-        "sidebar_footer_2": "Biashara ‚Ä¢ Connected to Supabase",
-        "nav_overview": "üè†  Overview",
-        "nav_businesses": "üè™  My businesses",
-        "nav_products": "üì¶  Products & stock",
-        "nav_sales": "üõí  Record a sale",
-        "nav_expenses": "üí∏  Expenses",
-        "nav_restocks": "üì¶  Supplier restocks",
-        "nav_daily": "üìÖ  Daily records",
-        "nav_reports": "üìä  Reports",
-        "warn_no_biz": "Add your first business using **üè™ My businesses** in the sidebar.",
-        "overview_title": "Hello üëã",
-        "overview_sub": "Here's what's happening at {biz} today.",
-        "todays_sales": "Today's sales",
-        "todays_expenses": "Today's expenses",
-        "products_count": "Products",
-        "low_stock_items": "Low-stock items",
-        "recent_sales": "Recent sales",
-        "no_sales_yet": "No sales recorded yet. Use **üõí Record a sale** in the sidebar to log your first transaction.",
-        "stock_to_check": "Stock to check",
-        "all_caught_up": "You're all caught up. No low-stock alerts.",
-        "biz_title": "My businesses",
-        "biz_sub": "Manage all the businesses connected to your Biashara database.",
-        "your_businesses": "Your businesses",
-        "no_biz_yet": "You haven't added a business yet.",
-        "add_a_biz": "Add a business",
-        "biz_name_lbl": "Business name",
-        "biz_cat_lbl": "Business category",
-        "add_biz_btn": "Ôºã Add business",
-        "biz_caption": "Each business maintains its own separate inventory, sales, and expense records in Supabase.",
-        "prod_title": "Products & stock",
-        "prod_sub": "Keep track of what {biz} sells.",
-        "tab_prod_list": "üì¶ Product list",
-        "tab_add_prod": "Ôºã Add product",
-        "tab_custom_attr": "üè∑Ô∏è Custom attributes",
-        "no_prods_yet": "No products yet. Add your first product in the **Ôºã Add product** tab.",
-        "prod_name_lbl": "Product name / pack size",
-        "opening_stock": "Opening stock (packs/items)",
-        "low_stock_at": "Low-stock alert at (packs/items)",
-        "buying_price": "Buying price per pack/item (KSh)",
-        "selling_price": "Selling price per pack/item (KSh)",
-        "save_prod_btn": "Save product",
-        "prod_pack_help": "Add each size as a separate product (e.g. Sugar 500 g, Sugar 1 kg, Cooking oil 500 ml, and Cooking oil 2 L). Each size has its own stock and price; sale quantity is the number of packs/items.",
-        "prod_name_placeholder": "e.g. Cooking oil 500 ml",
-        "sales_title": "Record a sale",
-        "sales_sub": "Log a sale quickly, select payment method, and keep stock updated.",
-        "new_sale_entry": "New sale entry",
-        "what_did_you_sell": "What did you sell?",
-        "qty_sold": "Quantity sold (packs/items)",
-        "unit_price_lbl": "Selling price per pack/item (KSh)",
-        "confirm_sale_btn": "Confirm sale",
-        "exp_title": "Expenses",
-        "exp_sub": "Keep an eye on the money going out.",
-        "add_an_exp": "Add an expense",
-        "exp_for_lbl": "What was the expense for?",
-        "exp_cat_lbl": "Expense category",
-        "amount_lbl": "Amount (KSh)",
-        "save_exp_btn": "Save expense",
-        "exp_history": "Expense history",
-        "total_rec_exp": "Total recorded expenses",
-        "restock_title": "Supplier restocks",
-        "restock_sub": "Record incoming stock deliveries to replenish inventory.",
-        "select_prod_restock": "Select product restocked",
-        "qty_received": "Quantity received (packs/items)",
-        "delivery_note": "Supplier or delivery note",
-        "confirm_restock_btn": "Confirm restock",
-        "daily_title": "Daily records",
-        "daily_sub": "Review a specific day's sales, expenses, and overall ledger summary.",
-        "choose_date": "Choose a date",
-        "sales_on_date": "Sales on date",
-        "exp_on_date": "Expenses on date",
-        "sales_less_exp": "Sales less expenses",
-        "sales_col_date": "Date",
-        "sales_col_product": "Product",
-        "sales_col_quantity": "Qty",
-        "sales_col_unit_price": "Unit Price",
-        "sales_col_total": "Total (KSh)",
-        "sales_col_payment": "Payment",
-        "sales_col_payment_reference": "Reference / Code",
-        "reports_title": "Reports & insights",
-        "reports_sub": "Overall performance for {biz}.",
-        "total_sales_rev": "Total sales revenue",
-        "est_gross_profit": "Estimated gross profit",
-        "total_expenses": "Total expenses",
-        "net_cash_pos": "Net cash position",
-        "footer_caption": "Biashara ‚Ä¢ Built for everyday businesses",
-    },
-    "sw": {
-        "tagline": "Biashara yako, imerahisishwa.",
-        "current_biz": "BIASHARA YA SASA",
-        "add_first_biz": "Ongeza biashara yako ya kwanza ili kuanza.",
-        "sidebar_footer_1": "Zana rahisi kwa biashara ya kila siku.",
-        "sidebar_footer_2": "Biashara ‚Ä¢ Imeunganishwa na Supabase",
-        "nav_overview": "üè†  Muhtasari",
-        "nav_businesses": "üè™  Biashara zangu",
-        "nav_products": "üì¶  Bidhaa na stoo",
-        "nav_sales": "üõí  Rekodi mauzo",
-        "nav_expenses": "üí∏  Matumizi",
-        "nav_restocks": "üì¶  Kuongeza stoo",
-        "nav_daily": "üìÖ  Rekodi za kila siku",
-        "nav_reports": "üìä  Ripoti",
-        "warn_no_biz": "Ongeza biashara yako ya kwanza kupitia **üè™ Biashara zangu** pembeni.",
-        "overview_title": "Habari üëã",
-        "overview_sub": "Haya ndiyo yanayoendelea katika {biz} leo.",
-        "todays_sales": "Mauzo ya leo",
-        "todays_expenses": "Matumizi ya leo",
-        "products_count": "Bidhaa",
-        "low_stock_items": "Bidhaa zinazokaribia kuisha",
-        "recent_sales": "Mauzo ya hivi karibuni",
-        "no_sales_yet": "Hakuna mauzo yaliyorekodiwa bado. Tumia **üõí Rekodi mauzo** kurekodi muamala wako wa kwanza.",
-        "stock_to_check": "Stoo ya kukagua",
-        "all_caught_up": "Kila kitu kiko sawa. Hakuna tahadhari za upungufu wa stoo.",
-        "biz_title": "Biashara zangu",
-        "biz_sub": "Simamia biashara zote zilizounganishwa kwenye mfumo wako wa Biashara.",
-        "your_businesses": "Biashara zako",
-        "no_biz_yet": "Bado hujaongeza biashara yoyote.",
-        "add_a_biz": "Ongeza biashara",
-        "biz_name_lbl": "Jina la biashara",
-        "biz_cat_lbl": "Aina ya biashara",
-        "add_biz_btn": "Ôºã Ongeza biashara",
-        "biz_caption": "Kila biashara ina stoo, mauzo, na rekodi zake za matumizi kipekee katika Supabase.",
-        "prod_title": "Bidhaa na stoo",
-        "prod_sub": "Fuatilia bidhaa zinazouzwa na {biz}.",
-        "tab_prod_list": "üì¶ Orodha ya bidhaa",
-        "tab_add_prod": "Ôºã Ongeza bidhaa",
-        "tab_custom_attr": "üè∑Ô∏è Sifa maalum",
-        "no_prods_yet": "Hakuna bidhaa bado. Ongeza bidhaa yako ya kwanza katika **Ôºã Ongeza bidhaa**.",
-        "prod_name_lbl": "Jina la bidhaa / ukubwa wa pakiti",
-        "opening_stock": "Stoo ya kuanzia (pakiti/vipande)",
-        "low_stock_at": "Tahadhari stoo ikifikia (pakiti/vipande)",
-        "buying_price": "Bei ya kununua kwa pakiti/kipande (KSh)",
-        "selling_price": "Bei ya kuuza kwa pakiti/kipande (KSh)",
-        "save_prod_btn": "Hifadhi bidhaa",
-        "prod_pack_help": "Ongeza kila ukubwa kama bidhaa tofauti (mf. Sukari 500 g, Sukari 1 kg, Mafuta 500 ml, na Mafuta 2 L). Kila ukubwa una stoo na bei yake; idadi ya mauzo ni pakiti/vipande.",
-        "prod_name_placeholder": "mf. Mafuta ya kupika 500 ml",
-        "sales_title": "Rekodi mauzo",
-        "sales_sub": "Rekodi mauzo haraka, chagua njia ya malipo, na usasishe stoo.",
-        "new_sale_entry": "Ingiza mauzo mapya",
-        "what_did_you_sell": "Umeuza nini?",
-        "qty_sold": "Idadi iliyouzwa (pakiti/vipande)",
-        "unit_price_lbl": "Bei ya kuuza kwa pakiti/kipande (KSh)",
-        "confirm_sale_btn": "Thibitisha mauzo",
-        "exp_title": "Matumizi",
-        "exp_sub": "Fuatilia pesa zinazotoka nje ya biashara.",
-        "add_an_exp": "Ongeza matumizi",
-        "exp_for_lbl": "Matumizi yalikuwa ya nini?",
-        "exp_cat_lbl": "Kundi la matumizi",
-        "amount_lbl": "Kiasi (KSh)",
-        "save_exp_btn": "Hifadhi matumizi",
-        "exp_history": "Historia ya matumizi",
-        "total_rec_exp": "Jumla ya matumizi yaliyorekodiwa",
-        "restock_title": "Kuongeza stoo",
-        "restock_sub": "Rekodi mizigo mipya iliyoingia kuongeza stoo.",
-        "select_prod_restock": "Chagua bidhaa iliyoongezwa",
-        "qty_received": "Idadi iliyopokelewa (pakiti/vipande)",
-        "delivery_note": "Maelezo ya msambazaji au mzigo",
-        "confirm_restock_btn": "Thibitisha mzigo",
-        "daily_title": "Rekodi za kila siku",
-        "daily_sub": "Kagua mauzo, matumizi, na muhtasari wa siku mahususi.",
-        "choose_date": "Chagua tarehe",
-        "sales_on_date": "Mauzo ya tarehe hii",
-        "exp_on_date": "Matumizi ya tarehe hii",
-        "sales_less_exp": "Mauzo baada ya matumizi",
-        "sales_col_date": "Tarehe",
-        "sales_col_product": "Bidhaa",
-        "sales_col_quantity": "Idadi",
-        "sales_col_unit_price": "Bei",
-        "sales_col_total": "Jumla (KSh)",
-        "sales_col_payment": "Malipo",
-        "sales_col_payment_reference": "Kumbukumbu",
-        "reports_title": "Ripoti na takwimu",
-        "reports_sub": "Utendaji wa jumla wa {biz}.",
-        "total_sales_rev": "Jumla ya mapato ya mauzo",
-        "est_gross_profit": "Makadirio ya faida ghafi",
-        "total_expenses": "Jumla ya matumizi",
-        "net_cash_pos": "Salio halisi la fedha",
-        "footer_caption": "Biashara ‚Ä¢ Imejengwa kwa ajili ya biashara za kila siku",
-    }
-}
-
-
-def t(key, lang="en", **kwargs):
-    text = UI_STRINGS.get(lang, UI_STRINGS["en"]).get(key)
-    if text is None:
-        text = get_text(key, lang=lang)
-    return text.format(**kwargs) if kwargs else text
-
-
-OFFLINE_SYNC_COMPONENT = st.components.v2.component(
-    "biashara_offline_sync",
-    html="<div aria-hidden='true'></div>",
-    js=(Path(__file__).parent / "static" / "offline" / "bridge.js").read_text(
-        encoding="utf-8"
-    ),
-)
-
-def require_signed_in_owner():
-    required_settings = {
-        "redirect_uri",
-        "cookie_secret",
-        "client_id",
-        "client_secret",
-        "server_metadata_url",
-    }
-    try:
-        auth_settings = st.secrets["auth"]
-    except (KeyError, StreamlitSecretNotFoundError):
-        auth_settings = None
-
-    if not auth_settings or any(
-        not str(auth_settings.get(key, "")).strip() for key in required_settings
-    ):
-        st.error(
-            "Google sign-in is not configured. Add the [auth] settings from "
-            ".streamlit/secrets.toml.example to Streamlit Cloud Secrets."
-        )
-        st.stop()
-
-    if not st.user.is_logged_in:
-        st.title("Biashara Manager")
-        st.write("Sign in with Google to access your business records.")
-        st.button("Continue with Google", on_click=st.login, type="primary")
-        st.stop()
-
-    owner_email = str(st.user.get("email", "")).strip().lower()
-    if not owner_email or not st.user.get("email_verified", False):
-        st.error("Sign in with a Google account that has a verified email address.")
-        st.stop()
-    return owner_email
-
-
-owner_email = require_signed_in_owner()
-
-
-@st.cache_resource
-def initialize_biashara_database(schema_fingerprint):
-    setup_biashara.create_biashara_database()
-
-
-# Re-run cached initialization whenever the database migration code changes.
-schema_fingerprint = hashlib.sha256(
-    (Path(__file__).parent / "setup_biashara.py").read_bytes()
-).hexdigest()
-
-try:
-    initialize_biashara_database(schema_fingerprint)
-except RuntimeError as error:
-    st.error(str(error))
-    st.stop()
-
-if "custom_attributes" not in st.session_state:
-    st.session_state.custom_attributes = {}
-
-
-def get_conn():
-    return operations.get_db_connection()
-
-
-def is_duplicate_reference(payment_ref: str, owner_email: str) -> bool:
-    if not payment_ref:
-        return False
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            """
-            SELECT 1
-            FROM sales s
-            JOIN businesses b ON b.business_id = s.business_id
-            WHERE b.owner_email = %s
-              AND UPPER(TRIM(s.payment_reference)) = %s
-            LIMIT 1
-            """,
-            (owner_email, payment_ref.strip().upper()),
-        )
-        return cur.fetchone() is not None
-    finally:
-        conn.close()
-
-
-def money(value):
-    return f"KSh {float(value or 0):,.2f}"
-
-
-# ---------- Database Helper Queries ----------
-def get_all_businesses(owner_email):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            """
-            SELECT business_id, business_name, business_type
-            FROM businesses
-            WHERE owner_email = %s
-            ORDER BY business_id ASC
-            """,
-            (owner_email,),
-        )
-        return [dict(row) for row in cur.fetchall()]
-    finally:
-        conn.close()
-
-
-def get_business_products(bid, owner_email):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT p.product_id, p.product_name, p.buying_price, p.selling_price,
-                   p.stock_quantity, p.reorder_level,
-                   p.offline_product_id::text AS offline_product_id
-            FROM products p
-            JOIN businesses b ON b.business_id = p.business_id
-            WHERE p.business_id = %s AND b.owner_email = %s
-            ORDER BY p.product_name ASC
-        """, (bid, owner_email))
-        return [dict(row) for row in cur.fetchall()]
-    finally:
-        conn.close()
-
-
-def get_business_overview_data(bid, owner_email, today):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            """
-            SELECT
-                COALESCE((
-                    SELECT SUM(s.total_amount)
-                    FROM sales s
-                    JOIN businesses b ON b.business_id = s.business_id
-                    WHERE s.business_id = %s
-                      AND b.owner_email = %s
-                      AND s.sale_date >= %s
-                      AND s.sale_date < %s + INTERVAL '1 day'
-                ), 0) AS todays_sales,
-                COALESCE((
-                    SELECT SUM(e.amount)
-                    FROM expenses e
-                    JOIN businesses b ON b.business_id = e.business_id
-                    WHERE e.business_id = %s
-                      AND b.owner_email = %s
-                      AND e.expense_date >= %s
-                      AND e.expense_date < %s + INTERVAL '1 day'
-                ), 0) AS todays_expenses
-            """,
-            (bid, owner_email, today, today, bid, owner_email, today, today),
-        )
-        totals = dict(cur.fetchone())
-
-        cur.execute(
-            """
-            SELECT v.sale_id, v.sale_day, v.sale_date, v.product_name,
-                   v.quantity, v.unit_price, v.buying_price, v.total,
-                   v.estimated_profit, v.payment_method, v.payment_reference
-            FROM daily_sales_view v
-            JOIN businesses b ON b.business_id = v.business_id
-            WHERE v.business_id = %s AND b.owner_email = %s
-            ORDER BY v.sale_date DESC
-            LIMIT 8
-            """,
-            (bid, owner_email),
-        )
-        recent_sales = [dict(row) for row in cur.fetchall()]
-        for row in recent_sales:
-            row["sale_day"] = row["sale_day"].isoformat()
-
-        cur.execute(
-            """
-            SELECT p.product_id, p.product_name, p.buying_price, p.selling_price,
-                   p.stock_quantity, p.reorder_level,
-                   p.offline_product_id::text AS offline_product_id
-            FROM products p
-            JOIN businesses b ON b.business_id = p.business_id
-            WHERE p.business_id = %s AND b.owner_email = %s
-            ORDER BY p.product_name ASC
-            """,
-            (bid, owner_email),
-        )
-        products = [dict(row) for row in cur.fetchall()]
-        return {
-            **totals,
-            "recent_sales": recent_sales,
-            "products": products,
-        }
-    finally:
-        conn.close()
-
-
-def sync_offline_sales(business, products, lang):
-    bid = int(business["business_id"])
-    ack_ids = set(st.session_state.get("offline_ack_ids", []))
-    ack_product_ids = set(st.session_state.get("offline_ack_product_ids", []))
-    component_key = f"offline-sync-{bid}"
-    component_state = st.session_state.get(component_key, {})
-    pending_signature = component_state.get("pending_signature", "[]")
-    pending_products_signature = component_state.get(
-        "pending_products_signature", "[]"
-    )
-    result = OFFLINE_SYNC_COMPONENT(
-        data={
-            "owner_email": owner_email,
-            "business_id": bid,
-            "business_name": business["business_name"],
-            "products": products,
-            "ack_ids": sorted(ack_ids),
-            "ack_product_ids": sorted(ack_product_ids),
-            "pending_signature": pending_signature,
-            "pending_products_signature": pending_products_signature,
-        },
-        default={
-            "catalog_ready": component_state.get("catalog_ready", False),
-            "pending_sales": component_state.get("pending_sales", []),
-            "pending_signature": pending_signature,
-            "pending_products": component_state.get("pending_products", []),
-            "pending_products_signature": pending_products_signature,
-            "bridge_error": component_state.get("bridge_error"),
-        },
-        on_catalog_ready_change=lambda: None,
-        on_pending_sales_change=lambda: None,
-        on_pending_signature_change=lambda: None,
-        on_pending_products_change=lambda: None,
-        on_pending_products_signature_change=lambda: None,
-        on_bridge_error_change=lambda: None,
-        key=component_key,
-    )
-
-    notice = st.session_state.pop("offline_sync_notice", None)
-    product_notice = st.session_state.pop("offline_product_sync_notice", None)
-    product_errors_notice = st.session_state.pop(
-        "offline_product_sync_errors", None
-    )
-    if product_notice:
-        st.success(
-            f"Synced {product_notice} offline product(s)."
-            if lang == "en"
-            else f"Bidhaa {product_notice} za nje ya mtandao zimesawazishwa."
-        )
-    if product_errors_notice:
-        st.error("Offline products need attention: " + " ".join(product_errors_notice))
-    if notice:
-        if notice["stock_conflict"]:
-            st.warning(
-                f"Synced {notice['count']} offline sale(s). Some stock is now below zero; "
-                "please check the stock levels."
-                if lang == "en"
-                else f"Mauzo {notice['count']} ya nje ya mtandao yamesawazishwa. "
-                "Baadhi ya stoo iko chini ya sifuri; tafadhali kagua viwango vya stoo."
-            )
-        else:
-            st.success(
-                f"Synced {notice['count']} offline sale(s)."
-                if lang == "en"
-                else f"Mauzo {notice['count']} ya nje ya mtandao yamesawazishwa."
-            )
-
-    bridge_error = getattr(result, "bridge_error", None)
-    if bridge_error:
-        st.error(f"Offline storage error: {bridge_error}")
-        return
-    if getattr(result, "catalog_ready", False):
-        st.caption(
-            "This device's product list is saved for offline checkout."
-            if lang == "en"
-            else "Orodha ya bidhaa ya kifaa hiki imehifadhiwa kwa mauzo ya nje ya mtandao."
-        )
-
-    pending_products = getattr(result, "pending_products", None)
-    if pending_products is None:
-        return
-    if not isinstance(pending_products, list):
-        st.error("Offline products could not be read. They remain saved on this device.")
-        return
-    if not pending_products:
-        st.session_state["offline_ack_product_ids"] = []
-
-    product_errors = []
-    accepted_product_ids = set()
-    product_ids_by_client_id = {
-        str(product["offline_product_id"]): int(product["product_id"])
-        for product in products
-        if product.get("offline_product_id")
-    }
-    for product in pending_products:
-        if not isinstance(product, dict):
-            product_errors.append("An offline product has an invalid format.")
-            continue
-        client_product_id = product.get("client_product_id")
-        if not isinstance(client_product_id, str):
-            product_errors.append("An offline product has an invalid ID.")
-            continue
-        if client_product_id in ack_product_ids:
-            continue
-        if product.get("owner_email") != owner_email:
-            product_errors.append(
-                "An offline product belongs to a different signed-in account."
-            )
-            continue
-        try:
-            product_business_id = int(product.get("business_id", -1))
-        except (TypeError, ValueError):
-            product_errors.append("An offline product has an invalid business ID.")
-            continue
-        if product_business_id != bid:
-            product_errors.append("An offline product belongs to a different business.")
-            continue
-
-        try:
-            product_id = operations.add_offline_product(
-                business_id=bid,
-                product_name=product.get("product_name"),
-                buying_price=product.get("buying_price"),
-                selling_price=product.get("selling_price"),
-                stock_quantity=product.get("stock_quantity"),
-                owner_email=owner_email,
-                offline_product_id=client_product_id,
-                reorder_level=product.get("reorder_level", 5.0),
-            )
-        except (PermissionError, ValueError) as error:
-            product_errors.append(str(error))
-            continue
-
-        product_ids_by_client_id[client_product_id] = int(product_id)
-        accepted_product_ids.add(client_product_id)
-
-    if accepted_product_ids:
-        st.session_state["offline_ack_product_ids"] = sorted(
-            ack_product_ids | accepted_product_ids
-        )
-        st.session_state["offline_product_sync_notice"] = len(
-            accepted_product_ids
-        )
-        if product_errors:
-            st.session_state["offline_product_sync_errors"] = product_errors
-        st.rerun()
-
-    if product_errors:
-        st.error("Offline products need attention: " + " ".join(product_errors))
-
-    pending_sales = getattr(result, "pending_sales", None)
-    if pending_sales is None:
-        return
-    if not isinstance(pending_sales, list):
-        st.error("Offline sales could not be read. They remain saved on this device.")
-        return
-
-    if not pending_sales:
-        st.session_state["offline_ack_ids"] = []
-        return
-
-    accepted_ids = set()
-    errors = []
-    for sale in pending_sales:
-        if not isinstance(sale, dict):
-            errors.append("An offline sale has an invalid format.")
-            continue
-        client_sale_id = sale.get("client_sale_id")
-        if not isinstance(client_sale_id, str):
-            errors.append("An offline sale has an invalid ID.")
-            continue
-        if client_sale_id in ack_ids:
-            continue
-        if sale.get("owner_email") != owner_email:
-            errors.append("An offline sale belongs to a different signed-in account.")
-            continue
-        try:
-            sale_business_id = int(sale.get("business_id", -1))
-        except (TypeError, ValueError):
-            errors.append("An offline sale has an invalid business ID.")
-            continue
-        if sale_business_id != bid:
-            errors.append("An offline sale belongs to a different business.")
-            continue
-
-        raw_items = sale.get("items")
-        if not isinstance(raw_items, list) or not raw_items:
-            errors.append("An offline sale has no products and was not synced.")
-            continue
-
-        sale_items = []
-        missing_offline_product = False
-        try:
-            for item in raw_items:
-                if not isinstance(item, dict):
-                    raise ValueError
-                if "product_id" in item:
-                    product_id = int(item["product_id"])
-                elif isinstance(item.get("client_product_id"), str):
-                    product_id = product_ids_by_client_id.get(
-                        item["client_product_id"]
-                    )
-                    if product_id is None:
-                        missing_offline_product = True
-                        raise ValueError
-                else:
-                    raise ValueError
-                quantity = float(item["quantity"])
-                unit_price = float(item["unit_price"])
-                if product_id <= 0 or quantity <= 0 or unit_price < 0:
-                    raise ValueError
-                sale_items.append(
-                    {
-                        "product_id": product_id,
-                        "quantity": quantity,
-                        "unit_price": unit_price,
-                    }
-                )
-        except (KeyError, TypeError, ValueError):
-            if missing_offline_product:
-                errors.append(
-                    "An offline sale uses a new product that has not synced yet; "
-                    "it remains saved on this device."
-                )
-            else:
-                errors.append("An offline sale has invalid product details.")
-            continue
-
-        payment_method = sale.get("payment_method", "Cash")
-        if payment_method not in ["Cash", "M-Pesa", "Visa / Card", "Bank Transfer"]:
-            errors.append("An offline sale has an unsupported payment method.")
-            continue
-        payment_reference = sale.get("payment_reference")
-        if payment_reference:
-            payment_reference = str(payment_reference).strip().upper()
-        else:
-            payment_reference = None
-        if payment_method != "Cash" and not payment_reference:
-            errors.append(
-                f"Add a payment reference to the offline {payment_method} sale."
-            )
-            continue
-
-        try:
-            sale_id = operations.record_sale_secure(
-                business_id=bid,
-                sale_items_list=sale_items,
-                owner_email=owner_email,
-                payment_method=payment_method,
-                payment_reference=payment_reference,
-                lang=lang,
-                offline_sale_id=client_sale_id,
-                offline_sale_date=sale.get("created_at"),
-            )
-        except (PermissionError, ValueError) as error:
-            errors.append(str(error))
-            continue
-        except psycopg.errors.UniqueViolation:
-            errors.append(
-                "An offline sale has a duplicate payment reference and remains saved "
-                "on this device."
-            )
-            continue
-
-        if sale_id is None:
-            errors.append(
-                "An offline sale refers to a product that no longer exists in this business."
-            )
-            continue
-        accepted_ids.add(client_sale_id)
-
-    if accepted_ids:
-        st.session_state["offline_ack_ids"] = sorted(ack_ids | accepted_ids)
-        refreshed_products = get_business_products(bid, owner_email)
-        has_negative_stock = any(
-            float(product["stock_quantity"]) < 0 for product in refreshed_products
-        )
-        st.session_state["offline_sync_notice"] = {
-            "count": len(accepted_ids),
-            "stock_conflict": has_negative_stock,
-        }
-        st.rerun()
-
-    if errors:
-        st.error("Offline sales need attention: " + " ".join(errors))
-
-
-def get_business_sales(bid, owner_email, day_str=None):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        if day_str:
-            cur.execute("""
-                SELECT sale_id, sale_day, sale_date, product_name, quantity,
-                       unit_price, buying_price, total, estimated_profit,
-                       payment_method, payment_reference
-                FROM daily_sales_view v
-                JOIN businesses b ON b.business_id = v.business_id
-                WHERE v.business_id = %s AND b.owner_email = %s AND v.sale_day = %s
-                ORDER BY sale_date DESC
-            """, (bid, owner_email, date.fromisoformat(day_str)))
-        else:
-            cur.execute("""
-                SELECT sale_id, sale_day, sale_date, product_name, quantity,
-                       unit_price, buying_price, total, estimated_profit,
-                       payment_method, payment_reference
-                FROM daily_sales_view v
-                JOIN businesses b ON b.business_id = v.business_id
-                WHERE v.business_id = %s AND b.owner_email = %s
-                ORDER BY sale_date DESC
-            """, (bid, owner_email))
-        rows = [dict(row) for row in cur.fetchall()]
-        for row in rows:
-            row["sale_day"] = row["sale_day"].isoformat()
-        return rows
-    finally:
-        conn.close()
-
-
-def get_business_expenses(bid, owner_email):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT e.expense_id, e.expense_date::date AS expense_day,
-                   e.expense_date, e.category, e.amount, e.description
-            FROM expenses e
-            JOIN businesses b ON b.business_id = e.business_id
-            WHERE e.business_id = %s AND b.owner_email = %s
-            ORDER BY e.expense_date DESC
-        """, (bid, owner_email))
-        rows = [dict(row) for row in cur.fetchall()]
-        for row in rows:
-            row["expense_day"] = row["expense_day"].isoformat()
-        return rows
-    finally:
-        conn.close()
-
-
-def get_business_summary(bid, owner_email):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            """
-            SELECT *
-            FROM daily_business_summary
-            WHERE business_id = %s AND owner_email = %s
-            """,
-            (bid, owner_email),
-        )
-        row = cur.fetchone()
-        return dict(row) if row else None
-    finally:
-        conn.close()
-
-
-# ---------- Sidebar ----------
-businesses = get_all_businesses(owner_email)
-with st.sidebar:
-    logo_col, title_col = st.columns([1, 4])
-    with logo_col:
-        st.image("logo.png", width=40)
-    with title_col:
-        st.markdown("## Biashara")
-    lang_choice = st.selectbox(
-        "Language / Lugha",
-        ["English", "Kiswahili"],
-        index=0 if st.session_state.get("lang", "en") == "en" else 1,
-        label_visibility="collapsed"
-    )
-    lang = "en" if lang_choice == "English" else "sw"
-    st.session_state.lang = lang
-
-    st.caption(t("tagline", lang))
-    st.divider()
-    if businesses:
-        biz_map = {b["business_name"]: b for b in businesses}
-        names = list(biz_map.keys())
-        default_idx = names.index(st.session_state["active_business"]) if st.session_state.get("active_business") in names else 0
-        chosen_name = st.selectbox(t("current_biz", lang), names, index=default_idx)
-        st.session_state.active_business = chosen_name
-        biz = biz_map[chosen_name]
-    else:
-        biz = None
-        st.info(t("add_first_biz", lang))
-    st.divider()
-    pages = {
-        t("nav_overview", lang): "Overview",
-        t("nav_businesses", lang): "Businesses",
-        t("nav_products", lang): "Products",
-        t("nav_sales", lang): "Sales",
-        t("nav_expenses", lang): "Expenses",
-        t("nav_restocks", lang): "Restocks",
-        t("nav_daily", lang): "Daily records",
-        t("nav_reports", lang): "Reports",
-    }
-    page_label = st.radio("MENU", list(pages.keys()), label_visibility="collapsed")
-    page = pages[page_label]
-    st.divider()
-    st.caption(t("sidebar_footer_1", lang))
-    st.caption(t("sidebar_footer_2", lang))
-    st.download_button(
-        "Download my data backup",
-        data=lambda: operations.get_owner_backup(owner_email),
-        file_name=f"biashara-backup-{date.today().isoformat()}.json",
-        mime="application/json",
-        use_container_width=True,
-    )
-    st.link_button(
-        "Install Biashara app" if lang == "en" else "Sakinisha programu ya Biashara",
-        "./app/static/manager-install/index.html",
-        width="stretch",
-    )
-    st.caption(
-        "On iPhone, open the install page in Safari and use Share ‚Üí Add to Home Screen."
-        if lang == "en"
-        else "Kwenye iPhone, fungua ukurasa wa kusakinisha katika Safari kisha uchague Share ‚Üí Add to Home Screen."
-    )
-    st.button("Sign out", on_click=st.logout, use_container_width=True)
-
-if not biz and page != "Businesses":
-    st.warning(t("warn_no_biz", lang))
-    st.stop()
-
-
-# ---------- Header Helper ----------
-def page_header(title, subtitle):
-    c1, c2 = st.columns([4, 1])
-    with c1:
-        st.title(title)
-        st.caption(subtitle)
-    with c2:
-        st.write("")
-        st.write(f"**{date.today().strftime('%d %b %Y')}**")
-    st.divider()
-
-
-# ============================================================
-# 1. OVERVIEW
-# ============================================================
-if page == "Overview":
-    page_header(t("overview_title", lang), t("overview_sub", lang, biz=biz["business_name"]))
-    overview = get_business_overview_data(
-        biz["business_id"], owner_email, date.today()
-    )
-    recent_sales = overview["recent_sales"]
-    products = overview["products"]
-    low_stock = [p for p in products if p["stock_quantity"] <= p["reorder_level"]]
-    a, b, c, d = st.columns(4)
-    a.metric(t("todays_sales", lang), money(overview["todays_sales"]))
-    b.metric(t("todays_expenses", lang), money(overview["todays_expenses"]))
-    c.metric(t("products_count", lang), len(products))
-    d.metric(t("low_stock_items", lang), len(low_stock))
-    st.write("")
-    left, right = st.columns([1.4, 1], gap="large")
-    with left:
-        st.markdown(f"### {t('recent_sales', lang)}")
-        if recent_sales:
-            df_recent = pd.DataFrame(recent_sales)[[
-                "sale_day", "product_name", "quantity", "unit_price", "total", "payment_method"
-            ]].rename(
-                columns={
-                    "sale_day": "Date" if lang == "en" else "Tarehe",
-                    "product_name": "Product" if lang == "en" else "Bidhaa",
-                    "quantity": "Qty" if lang == "en" else "Idadi",
-                    "unit_price": "Unit Price" if lang == "en" else "Bei",
-                    "total": "Total (KSh)" if lang == "en" else "Jumla (KSh)",
-                    "payment_method": "Paid Via" if lang == "en" else "Malipo"
-                }
-            )
-            st.dataframe(df_recent, use_container_width=True, hide_index=True)
-        else:
-            st.info(t("no_sales_yet", lang))
-    with right:
-        st.markdown(f"### {t('stock_to_check', lang)}")
-        if low_stock:
-            for p in low_stock[:6]:
-                if lang == "en":
-                    st.warning(f"**{p['product_name']}** ‚Äî {p['stock_quantity']:g} packs/items left (Alert below {p['reorder_level']:g})")
-                else:
-                    st.warning(f"**{p['product_name']}** ‚Äî Zimebaki pakiti/vipande {p['stock_quantity']:g} (Tahadhari chini ya {p['reorder_level']:g})")
-        else:
-            st.success(t("all_caught_up", lang))
-
-# ============================================================
-# 2. MY BUSINESSES
-# ============================================================
-elif page == "Businesses":
-    page_header(t("biz_title", lang), t("biz_sub", lang))
-    left, right = st.columns([1.15, 1], gap="large")
-    with left:
-        st.markdown(f"### {t('your_businesses', lang)}")
-        if businesses:
-            df_biz = pd.DataFrame(businesses)[["business_id", "business_name", "business_type"]].rename(
-                columns={
-                    "business_id": "ID",
-                    "business_name": "Business Name" if lang == "en" else "Jina la Biashara",
-                    "business_type": "Sector" if lang == "en" else "Sekta"
-                }
-            )
-            st.dataframe(df_biz, use_container_width=True, hide_index=True)
-        else:
-            st.info(t("no_biz_yet", lang))
-    with right:
-        st.markdown(f"### {t('add_a_biz', lang)}")
-        with st.form("add_business", clear_on_submit=True):
-            name = st.text_input(t("biz_name_lbl", lang), placeholder="e.g. Mama Njeri's Shop")
-            kind = st.selectbox(
-                t("biz_cat_lbl", lang),
-                ["Grocery", "Hardware", "Electrical", "Cereal", "Retail shop", "Other"]
-            )
-            submitted = st.form_submit_button(t("add_biz_btn", lang), type="primary", use_container_width=True)
-            if submitted:
-                if not name.strip():
-                    st.error("Please enter a business name." if lang == "en" else "Tafadhali weka jina la biashara.")
-                else:
-                    new_id = operations.register_business(
-                        business_name=name.strip(),
-                        business_type=kind,
-                        owner_email=owner_email,
-                    )
-                    st.session_state.active_business = name.strip()
-                    st.success(f"{name.strip()} has been added (ID: {new_id})." if lang == "en" else f"{name.strip()} imeongezwa (ID: {new_id}).")
-                    st.rerun()
-    st.caption(t("biz_caption", lang))
-
-# ============================================================
-# 3. PRODUCTS & STOCK
-# ============================================================
-elif page == "Products":
-    page_header(t("prod_title", lang), t("prod_sub", lang, biz=biz["business_name"]))
-    products = get_business_products(biz["business_id"], owner_email)
-    tab1, tab2, tab3 = st.tabs([t("tab_prod_list", lang), t("tab_add_prod", lang), t("tab_custom_attr", lang)])
-    with tab1:
-        if products:
-            df = pd.DataFrame(products)[[
-                "product_id",
-                "product_name",
-                "buying_price",
-                "selling_price",
-                "stock_quantity",
-                "reorder_level",
-            ]].rename(columns={
-                "product_id": "ID",
-                "product_name": "Product" if lang == "en" else "Bidhaa",
-                "buying_price": "Buying price (KSh)" if lang == "en" else "Bei ya kununua (KSh)",
-                "selling_price": "Selling price (KSh)" if lang == "en" else "Bei ya kuuza (KSh)",
-                "stock_quantity": "In stock (packs/items)" if lang == "en" else "Stoo (pakiti/vipande)",
-                "reorder_level": "Alert below" if lang == "en" else "Tahadhari chini ya"
-            })
-            st.dataframe(df, use_container_width=True, hide_index=True)
-        else:
-            st.info(t("no_prods_yet", lang))
-    with tab2:
-        with st.form("add_product", clear_on_submit=True):
-            name = st.text_input(
-                t("prod_name_lbl", lang),
-                placeholder=t("prod_name_placeholder", lang)
-            )
-            st.caption(t("prod_pack_help", lang))
-            col1, col2 = st.columns(2)
-            qty = col1.number_input(t("opening_stock", lang), min_value=0.0, step=1.0, value=10.0)
-            reorder = col2.number_input(t("low_stock_at", lang), min_value=0.0, step=1.0, value=5.0)
-            col3, col4 = st.columns(2)
-            buy = col3.number_input(t("buying_price", lang), min_value=0.0, step=1.0)
-            sell = col4.number_input(t("selling_price", lang), min_value=0.0, step=1.0)
-            extra_fields = st.session_state.custom_attributes.get(str(biz["business_id"]), [])
-            extras = {}
-            if extra_fields:
-                st.markdown("**Business-specific details**" if lang == "en" else "**Maelezo maalum ya biashara**")
-                cols = st.columns(2)
-                for i, attr in enumerate(extra_fields):
-                    val = cols[i % 2].text_input(attr)
-                    if val.strip():
-                        extras[attr] = val.strip()
-            save = st.form_submit_button(t("save_prod_btn", lang), type="primary", use_container_width=True)
-            if save:
-                if not name.strip():
-                    st.error("Please enter a product name." if lang == "en" else "Tafadhali weka jina la bidhaa.")
-                else:
-                    if sell < buy:
-                        st.warning("Note: Selling price is lower than buying price." if lang == "en" else "Angalizo: Bei ya kuuza ni ndogo kuliko bei ya kununua.")
-                    operations.add_product_with_custom_fields(
-                        business_id=biz["business_id"],
-                        product_name=name.strip(),
-                        buying_price=buy,
-                        selling_price=sell,
-                        stock_quantity=qty,
-                        owner_email=owner_email,
-                        reorder_level=reorder,
-                        custom_fields=extras if extras else None
-                    )
-                    st.success(f"'{name.strip()}' saved to database." if lang == "en" else f"'{name.strip()}' imehifadhiwa.")
-                    st.rerun()
-    with tab3:
-        st.markdown("### Give this business its own product fields" if lang == "en" else "### Weka sifa maalum za bidhaa")
-        st.caption("For example: brand, size, wattage, grain variety, colour or model." if lang == "en" else "Kwa mfano: kampuni, ukubwa, rangi au aina.")
-        current = st.session_state.custom_attributes.get(str(biz["business_id"]), [])
-        if current:
-            st.write(("Current attributes: **" if lang == "en" else "Sifa za sasa: **") + ", ".join(current) + "**")
-        else:
-            st.info("No custom attributes added yet for this shop." if lang == "en" else "Hakuna sifa maalum zilizoongezwa bado.")
-        with st.form("add_attribute", clear_on_submit=True):
-            attr = st.text_input("New attribute" if lang == "en" else "Sifa mpya", placeholder="e.g. Brand")
-            add = st.form_submit_button("Ôºã Add attribute" if lang == "en" else "Ôºã Ongeza sifa", type="primary")
-            if add:
-                if not attr.strip():
-                    st.error("Enter an attribute name." if lang == "en" else "Weka jina la sifa.")
-                elif attr.strip().lower() in [x.lower() for x in current]:
-                    st.warning("That attribute already exists." if lang == "en" else "Sifa hiyo tayari ipo.")
-                else:
-                    st.session_state.custom_attributes[str(biz["business_id"])] = current + [attr.strip()]
-                    st.success(f"'{attr.strip()}' will now appear when adding products." if lang == "en" else f"'{attr.strip()}' itaonekana sasa ukiongeza bidhaa.")
-                    st.rerun()
-
-# ============================================================
-# 4. RECORD A SALE
-# ============================================================
-elif page == "Sales":
-    page_header(t("sales_title", lang), t("sales_sub", lang))
-    products = get_business_products(biz["business_id"], owner_email)
-    st.caption(
-        "Offline sales save on this device. Open this page while online to keep its "
-        "product list up to date. Open offline checkout once while online to prepare "
-        "the page for a connection drop."
-        if lang == "en"
-        else "Mauzo ya nje ya mtandao huhifadhiwa kwenye kifaa hiki. Fungua ukurasa huu "
-        "ukiwa mtandaoni kusasisha bidhaa. Fungua mauzo ya nje ya mtandao mara moja "
-        "ukiwa mtandaoni ili kuandaa ukurasa intaneti ikikatika."
-    )
-    st.link_button(
-        "Open offline checkout" if lang == "en" else "Fungua mauzo ya nje ya mtandao",
-        "./app/static/offline/index.html",
-        width="stretch",
-    )
-    sync_offline_sales(biz, products, lang)
-    left, right = st.columns([1, 1.15], gap="large")
-    with left:
-        st.markdown(f"### {t('new_sale_entry', lang)}")
-        if not products:
-            st.info("Add products under **üì¶ Products & stock** before recording sales." if lang == "en" else "Ongeza bidhaa chini ya **üì¶ Bidhaa na stoo** kwanza.")
-        else:
-            product_map = {p["product_name"]: p for p in products}
-            chosen_name = st.selectbox(t("what_did_you_sell", lang), list(product_map.keys()))
-            chosen_product = product_map[chosen_name]
-            if lang == "en":
-                st.caption(
-                    f"Available: **{chosen_product['stock_quantity']:g} packs/items** ‚Ä¢ "
-                    f"Standard price: **{money(chosen_product['selling_price'])}** per pack/item"
-                )
-            else:
-                st.caption(
-                    f"Zilizopo: **{chosen_product['stock_quantity']:g} pakiti/vipande** ‚Ä¢ "
-                    f"Bei ya kawaida: **{money(chosen_product['selling_price'])}** kwa pakiti/kipande"
-                )
-            with st.form("record_sale_form", clear_on_submit=True):
-                qty = st.number_input(t("qty_sold", lang), min_value=1.0, value=1.0, step=1.0)
-                unit_price = st.number_input(
-                    t("unit_price_lbl", lang),
-                    min_value=0.0,
-                    value=float(chosen_product["selling_price"]),
-                    step=1.0
-                )
-                payment_options = ["Cash", "M-Pesa", "Visa / Card", "Bank Transfer"]
-                payment_method = st.selectbox(get_text("payment_method", lang=lang), payment_options)
-                payment_reference = st.text_input(
-                    get_text("payment_ref", lang=lang),
-                    placeholder="e.g., QGH87XYZ12 (Required for M-Pesa/Card)"
-                )
-                total = qty * unit_price
-                if lang == "en":
-                    st.info(f"Sale total: **{money(total)}** | Paid via: **{payment_method}**")
-                else:
-                    st.info(f"Jumla ya mauzo: **{money(total)}** | Malipo: **{payment_method}**")
-                clean_ref = payment_reference.strip().upper() if payment_reference else ""
-                submit = st.form_submit_button(t("confirm_sale_btn", lang), type="primary", use_container_width=True)
-                if submit:
-                    if qty > chosen_product["stock_quantity"]:
-                        st.error(f"Insufficient stock. Only {chosen_product['stock_quantity']:g} packs/items available." if lang == "en" else f"Stoo haitoshi. Zimebaki pakiti/vipande {chosen_product['stock_quantity']:g} pekee.")
-                    elif payment_method in ["M-Pesa", "Visa / Card", "Bank Transfer"] and not clean_ref:
-                        st.error(f"Please provide a transaction reference code for {payment_method}." if lang == "en" else f"Tafadhali weka nambari ya muamala kwa {payment_method}.")
-                    elif clean_ref and is_duplicate_reference(clean_ref, owner_email):
-                        st.warning(f"Duplicate payment reference '{clean_ref}' already exists." if lang == "en" else f"Nambari ya muamala '{clean_ref}' tayari imetumika.")
-                    else:
-                        sale_items = [{
-                            "product_id": chosen_product["product_id"],
-                            "quantity": qty,
-                            "unit_price": unit_price
-                        }]
-                        sale_id = operations.record_sale_secure(
-                            business_id=biz["business_id"],
-                            sale_items_list=sale_items,
-                            owner_email=owner_email,
-                            payment_method=payment_method,
-                            payment_reference=clean_ref or None,
-                            lang=lang
-                        )
-                        if sale_id:
-                            st.success(f"Sale #{sale_id} recorded successfully! Total: {money(total)} ({payment_method})" if lang == "en" else f"Mauzo #{sale_id} yamerekodiwa! Jumla: {money(total)} ({payment_method})")
-                            st.rerun()
-                        else:
-                            st.error("Could not record sale. Please verify stock levels." if lang == "en" else "Imeshindikana kurekodi mauzo. Hakikisha stoo ipo.")
-    with right:
-        st.markdown(f"### {t('recent_sales', lang)}")
-        sales = get_business_sales(biz["business_id"], owner_email)
-        if sales:
-            df_sales = pd.DataFrame(sales)[[
-                "sale_day", "product_name", "quantity", "unit_price", "total", "payment_method", "payment_reference"
-            ]].rename(
-                columns={
-                    "sale_day": "Date" if lang == "en" else "Tarehe",
-                    "product_name": "Product" if lang == "en" else "Bidhaa",
-                    "quantity": "Qty" if lang == "en" else "Idadi",
-                    "unit_price": "Unit Price" if lang == "en" else "Bei",
-                    "total": "Total (KSh)" if lang == "en" else "Jumla (KSh)",
-                    "payment_method": "Payment" if lang == "en" else "Malipo",
-                    "payment_reference": "Reference / Code" if lang == "en" else "Kumbukumbu"
-                }
-            )
-            st.dataframe(df_sales, use_container_width=True, hide_index=True)
-        else:
-            st.info("Your recorded sales will appear here." if lang == "en" else "Mauzo yako yaliyorekodiwa yataonekana hapa.")
-
-# ============================================================
-# 5. EXPENSES
-# ============================================================
-elif page == "Expenses":
-    page_header(t("exp_title", lang), t("exp_sub", lang))
-    left, right = st.columns([1, 1.15], gap="large")
-    with left:
-        st.markdown(f"### {t('add_an_exp', lang)}")
-        with st.form("add_expense", clear_on_submit=True):
-            description = st.text_input(t("exp_for_lbl", lang), placeholder="e.g. Delivery boda boda")
-            category = st.selectbox(
-                t("exp_cat_lbl", lang),
-                ["Transport", "Rent", "Wages", "Utilities", "Packaging", "Other"]
-            )
-            amount = st.number_input(t("amount_lbl", lang), min_value=0.0, step=50.0)
-            submit = st.form_submit_button(t("save_exp_btn", lang), type="primary", use_container_width=True)
-            if submit:
-                if not description.strip() or amount <= 0:
-                    st.error("Enter a description and an amount greater than zero." if lang == "en" else "Weka maelezo na kiasi zaidi ya sifuri.")
-                else:
-                    operations.record_expense(
-                        business_id=biz["business_id"],
-                        category=category,
-                        amount=amount,
-                        description=description.strip(),
-                        owner_email=owner_email,
-                    )
-                    st.success("Expense saved." if lang == "en" else "Matumizi yamehifadhiwa.")
-                    st.rerun()
-    with right:
-        expenses = get_business_expenses(biz["business_id"], owner_email)
-        st.markdown(f"### {t('exp_history', lang)}")
-        if expenses:
-            st.metric(t("total_rec_exp", lang), money(sum(e["amount"] for e in expenses)))
-            df_exp = pd.DataFrame(expenses)[["expense_day", "description", "category", "amount"]].rename(
-                columns={
-                    "expense_day": "Date" if lang == "en" else "Tarehe",
-                    "description": "Description" if lang == "en" else "Maelezo",
-                    "category": "Category" if lang == "en" else "Kundi",
-                    "amount": "Amount (KSh)" if lang == "en" else "Kiasi (KSh)"
-                }
-            )
-            st.dataframe(df_exp, use_container_width=True, hide_index=True)
-        else:
-            st.info("No expenses recorded yet." if lang == "en" else "Hakuna matumizi yaliyorekodiwa bado.")
-
-# ============================================================
-# 6. SUPPLIER RESTOCKS
-# ============================================================
-elif page == "Restocks":
-    page_header(t("restock_title", lang), t("restock_sub", lang))
-    products = get_business_products(biz["business_id"], owner_email)
-    if not products:
-        st.info("Add products under **üì¶ Products & stock** before recording restocks." if lang == "en" else "Ongeza bidhaa chini ya **üì¶ Bidhaa na stoo** kwanza.")
-    else:
-        product_map = {p["product_name"]: p for p in products}
-        chosen_name = st.selectbox(t("select_prod_restock", lang), list(product_map.keys()))
-        chosen_p = product_map[chosen_name]
-        with st.form("restock_form", clear_on_submit=True):
-            c1, c2 = st.columns(2)
-            qty_added = c1.number_input(t("qty_received", lang), min_value=1.0, value=10.0, step=1.0)
-            buy_cost = c2.number_input(
-                t("buying_price", lang),
-                min_value=0.0,
-                value=float(chosen_p["buying_price"]),
-                step=1.0
-            )
-            notes = st.text_input(t("delivery_note", lang), placeholder="e.g. Wholesale delivery")
-            submit = st.form_submit_button(t("confirm_restock_btn", lang), type="primary")
-            if submit:
-                operations.record_purchase(
-                    business_id=biz["business_id"],
-                    supplier_id=None,
-                    purchase_items_list=[{
-                        "product_id": chosen_p["product_id"],
-                        "quantity_added": qty_added,
-                        "unit_buying_price": buy_cost
-                    }],
-                    notes=notes.strip(),
-                    owner_email=owner_email,
-                    lang=lang
-                )
-                st.success(f"Added {qty_added:g} packs/items of {chosen_name} to stock." if lang == "en" else f"Zimeongezwa pakiti/vipande {qty_added:g} vya {chosen_name} kwenye stoo.")
-                st.rerun()
-
-# ============================================================
-# 7. DAILY RECORDS
-# ============================================================
-elif page == "Daily records":
-    page_header(t("daily_title", lang), t("daily_sub", lang))
-    chosen_date = st.date_input(t("choose_date", lang), value=date.today())
-    ds = chosen_date.isoformat()
-    sales = get_business_sales(biz["business_id"], owner_email, day_str=ds)
-    expenses = [e for e in get_business_expenses(biz["business_id"], owner_email) if e["expense_day"] == ds]
-    sales_sum = sum(s["total"] for s in sales)
-    exp_sum = sum(e["amount"] for e in expenses)
-    a, b, c = st.columns(3)
-    a.metric(t("sales_on_date", lang), money(sales_sum))
-    b.metric(t("exp_on_date", lang), money(exp_sum))
-    c.metric(t("sales_less_exp", lang), money(sales_sum - exp_sum))
-    st.caption("This is a daily cashflow summary. Inventory restock costs and credit balances are tracked separately." if lang == "en" else "Huu ni muhtasari wa mtiririko wa fedha wa siku.")
-    with st.expander("See sales for this date" if lang == "en" else "Angalia mauzo ya tarehe hii", expanded=True):
-        if sales:
-            sales_df = pd.DataFrame(sales)[
-                ["sale_date", "product_name", "quantity", "unit_price", "total", "payment_method", "payment_reference"]
-            ].rename(
-                columns={
-                    "sale_date": t("sales_col_date", lang),
-                    "product_name": t("sales_col_product", lang),
-                    "quantity": t("sales_col_quantity", lang),
-                    "unit_price": t("sales_col_unit_price", lang),
-                    "total": t("sales_col_total", lang),
-                    "payment_method": t("sales_col_payment", lang),
-                    "payment_reference": t("sales_col_payment_reference", lang),
-                }
-            )
-            st.dataframe(
-                sales_df,
-                use_container_width=True,
-                hide_index=True
-            )
-        else:
-            st.write("No sales recorded on this date." if lang == "en" else "Hakuna mauzo yaliyorekodiwa tarehe hii.")
-    with st.expander("See expenses for this date" if lang == "en" else "Angalia matumizi ya tarehe hii", expanded=True):
-        if expenses:
-            st.dataframe(
-                pd.DataFrame(expenses)[["expense_date", "category", "description", "amount"]],
-                use_container_width=True,
-                hide_index=True
-            )
-        else:
-            st.write("No expenses recorded on this date." if lang == "en" else "Hakuna matumizi yaliyorekodiwa tarehe hii.")
-
-# ============================================================
-# 8. REPORTS
-# ============================================================
-elif page == "Reports":
-    page_header(t("reports_title", lang), t("reports_sub", lang, biz=biz["business_name"]))
-    summary = get_business_summary(biz["business_id"], owner_email)
-    sales = get_business_sales(biz["business_id"], owner_email)
-    expenses = get_business_expenses(biz["business_id"], owner_email)
-    total_sales = summary.get("total_revenue", 0.0) if summary else sum(s["total"] for s in sales)
-    total_expenses = summary.get("total_expenses", 0.0) if summary else sum(e["amount"] for e in expenses)
-    total_restocks = summary.get("total_restock_cost", 0.0) if summary else 0.0
-    total_sales = total_sales if total_sales is not None else 0.0
-    total_expenses = total_expenses if total_expenses is not None else 0.0
-    total_restocks = total_restocks if total_restocks is not None else 0.0
-    total_profit = sum(s["estimated_profit"] for s in sales) if sales else 0.0
-    a, b, c, d = st.columns(4)
-    a.metric(t("total_sales_rev", lang), money(total_sales))
-    b.metric(t("est_gross_profit", lang), money(total_profit))
-    c.metric(t("total_expenses", lang), money(total_expenses))
-    d.metric(t("net_cash_pos", lang), money(total_sales - total_expenses - total_restocks))
-    if sales:
-        st.markdown("### Daily sales trend" if lang == "en" else "### Mwenendo wa mauzo ya kila siku")
-        daily = pd.DataFrame(sales).groupby("sale_day", as_index=False)["total"].sum()
-        st.line_chart(daily.set_index("sale_day"))
-        col_l, col_r = st.columns(2)
-        with col_l:
-            st.markdown("### Top selling products" if lang == "en" else "### Bidhaa zinazouzwa zaidi")
-            top_prods = pd.DataFrame(sales).groupby("product_name", as_index=False)["total"].sum().sort_values("total", ascending=False)
-            st.bar_chart(top_prods.set_index("product_name"))
-        with col_r:
-            st.markdown("### Sales by Payment Method" if lang == "en" else "### Mauzo kwa njia ya malipo")
-            pay_methods = pd.DataFrame(sales).groupby("payment_method", as_index=False)["total"].sum()
-            st.bar_chart(pay_methods.set_index("payment_method"))
-    else:
-        st.info("Once you record sales, your charts and insights will appear here." if lang == "en" else "Ukirekodi mauzo, chati na takwimu zitaonekana hapa.")
-    if expenses:
-        st.markdown("### Expenses by category" if lang == "en" else "### Matumizi kwa makundi")
-        expdf = pd.DataFrame(expenses).groupby("category", as_index=False)["amount"].sum()
-        st.bar_chart(expdf.set_index("category"))
-
-st.divider()
-st.caption(t("footer_caption", lang))
+Y™Áäx-ÆÈ‹j◊ù¢Îi∫⁄+äßj[hëÈ‹¢ÈÌ€}v›:-jZ.∂õ≠ñ)ﬁ≥vñ◊˜'B7G&V÷∆óB27@–¶ñ◊˜'BÊF22@–¶g&ˆ“FFWFñ÷Rñ◊˜'BFFP–¶ñ◊˜'BÜ6Ü∆ñ –¶g&ˆ“FÜ∆ñ"ñ◊˜'BFÄ–¶ñ◊˜'B7ñ6˜p–¶ñ◊˜'B6WGWˆ&ñ6Ü&–¶ñ◊˜'B˜W&FñˆÁ0–¶g&ˆ“G&Á6∆FñˆÁ2ñ◊˜'BvWE˜FWá@–¶g&ˆ“7G&V÷∆óBÊW'&˜'2ñ◊˜'B7G&V÷∆óE6V7&WDÊ˜Df˜VÊDW'&˜ –†–¢2“““““““““““““““““““““““““““““““““““““““““““““““““““““““““““––¢2$î4Ñ$(	B˜7Fw&U5¬‘&6∂VB'W6ñÊW72÷ÊvW"bı0–¢2“““““““““““““““““““““““““““““““““““““““““““““““““““““““““““––ß7BÁ6WE˜vUˆ6ˆÊfñrÄ–¢vU˜FóF∆S“$&ñ6Ü&¬'W6ñÊW72÷ÊvW""¿–¢vUˆñ6ˆ„“&∆ˆvÚÁÊr"¿–¢∆ñ˜WC“'vñFR"¿–¢ñÊóFñ≈˜6ñFV&%˜7FFS“&WáÊFVB"¿–¢ê–†–¢2““““““““““7W7Fˆ“÷ˆ&ñ∆Rñ6ˆ‚bt÷ÊñfW7B∆ñÊ∑2“““““““““––¢2FÜW6RFw2◊W7B&Rñ‚FÜRFˆ7V÷VÁBÜVBf˜"'&˜w6W'2FÚW6R&ñ6Ü&w0–¢2÷ÊñfW7BÊBñ6ˆÁ2vÜV‚FFñÊrFÜRFÚÜˆ÷R67&VV‚‚7BÊ÷&∂F˜v‚∆6W0–¢2ÖD‘¬ñ‚FÜR&ˆGí¬6ÚW6RG'W7FVB¶f67&óBFÚWFFRFÜR&V¬Fˆ7V÷VÁBÜVB‡–ß7BÊáF÷¬Ç"" –£«67&óC‡–¢ÇÇí”‚∞–¢6ˆÁ7BW6W'B“á6V∆V7F˜"¬Fr¬GG&ñ'WFW2í”‚∞–¢∆WBV∆V÷VÁB“Fˆ7V÷VÁBÊÜVBÁVW'ï6V∆V7F˜"á6V∆V7F˜"ì∞–¢ñbÇV∆V÷VÁBí∞–¢V∆V÷VÁB“Fˆ7V÷VÁBÊ7&VFTV∆V÷VÁBáFrì∞–¢Fˆ7V÷VÁBÊÜVBÊVÊD6Üñ∆BÜV∆V÷VÁBì∞–¢––¢f˜"Ü6ˆÁ7B∂Ê÷R¬f«VU“ˆbˆ&¶V7BÊVÁG&ñW2ÜGG&ñ'WFW2íí∞–¢V∆V÷VÁBÁ6WDGG&ñ'WFRÜÊ÷R¬f«VRì∞–¢––¢”∞–†–¢W6W'BÇv∆ñÊµ∑&V√“&÷ÊñfW7B%“r¬v∆ñÊ≤r¬∞–¢&V√¢v÷ÊñfW7Br¬á&Vc¢rˆ˜7FFñ2ˆ÷ÊñfW7BÊß6ˆ„˜c”Bp–¢“ì∞–¢W6W'BÇv∆ñÊµ∑&V√“&ñ6ˆ‚%“r¬v∆ñÊ≤r¬∞–¢&V√¢vñ6ˆ‚r¬GóS¢vñ÷vR˜Êrr¬á&Vc¢rˆ˜7FFñ2ˆñ6ˆ‚”ì"ÁÊs˜c”Bp–¢“ì∞–¢W6W'BÇv∆ñÊµ∑&V√“&∆R◊F˜V6Ç÷ñ6ˆ‚%“r¬v∆ñÊ≤r¬∞–¢&V√¢v∆R◊F˜V6Ç÷ñ6ˆ‚r¬6ó¶W3¢sÉÉÉr¿–¢á&Vc¢rˆ˜7FFñ2ˆ∆R◊F˜V6Ç÷ñ6ˆ‚ÁÊs˜c”Bp–¢“ì∞–¢W6W'BÇv÷WF∂Ê÷S“&∆R÷÷ˆ&ñ∆R◊vV"÷÷6&∆R%“r¬v÷WFr¬∞–¢Ê÷S¢v∆R÷÷ˆ&ñ∆R◊vV"÷÷6&∆Rr¬6ˆÁFVÁC¢wñW2p–¢“ì∞–¢W6W'BÇv÷WF∂Ê÷S“&∆R÷÷ˆ&ñ∆R◊vV"÷◊FóF∆R%“r¬v÷WFr¬∞–¢Ê÷S¢v∆R÷÷ˆ&ñ∆R◊vV"÷◊FóF∆Rr¬6ˆÁFVÁC¢t&ñ6Ü&p–¢“ì∞–¢W6W'BÇv÷WF∂Ê÷S“'FÜV÷R÷6ˆ∆˜"%“r¬v÷WFr¬∞–¢Ê÷S¢wFÜV÷R÷6ˆ∆˜"r¬6ˆÁFVÁC¢r3cscFp–¢“ì∞–ß“íÇì∞–£¬˜67&óC‡–¢"""¬VÁ6fUˆ∆∆˜uˆ¶f67&óC’G'VRê–†–¢2““““““““““f˜&W7B‘w&VV‚b6∆V‚6&B7Gñ∆ñÊrÑ∆ñváBÙF&≤÷ˆFR6ˆ◊Fñ&∆Rí“““““““““––ß7BÊ÷&∂F˜v‚Ç"" –£«7Gñ∆S‡–£ß&ˆ˜B≤“÷w&VV„¢3cscF≤––¢Ê&∆ˆ6≤÷6ˆÁFñÊW"≤FFñÊr◊F˜£„W&V”≤FFñÊr÷&˜GFˆ”£7&V”≤÷Ç◊vñGFÉ£SÉ≤––¶Fóe∂FF◊FW7FñC“'7D÷WG&ñ2%“∞–¢&˜&FW#£Ç6ˆ∆ñB&v&É#Ç¬#Ç¬#Ç¬„#Rì≤FFñÊs£gÉ∞–¢&˜&FW"◊&FóW3£GÉ∞–ß––¢Á7D'WGFˆ‚‚'WGFˆ‚¬Á7Df˜&’7V&÷óD'WGFˆ‚‚'WGFˆ‚∞–¢&˜&FW"◊&FóW3£É≤÷ñ‚÷ÜVñváC£C'É≤fˆÁB◊vVñváC£c∞–ß––¢Á7D'WGFˆ‚‚'WGFˆÂ∂∂ñÊC“'&ñ÷'í%“¬Á7Df˜&’7V&÷óD'WGFˆ‚‚'WGFˆÂ∂∂ñÊC“'&ñ÷'í%“∞–¢&6∂w&˜VÊC¢3cscFñ◊˜'FÁC≤&˜&FW"÷6ˆ∆˜#¢3cscFñ◊˜'FÁC≤6ˆ∆˜#ßvÜóFRñ◊˜'FÁC∞–ß––¢Ú¢VÁ7W&R'WGFˆ‚∆&V«2&V÷ñ‚7&ó7vÜóFRñ‚&˜FÇ∆ñváBÊBF&≤÷ˆFR¢–¢Á7D'WGFˆ‚‚'WGFˆ‚¿–•∂FF◊FW7FñC“'7Df˜&’7V&÷óD'WGFˆ‚%“‚'WGFˆ‚∞–¢&6∂w&˜VÊB÷6ˆ∆˜#¢3Ssc4bñ◊˜'FÁC∞–¢6ˆ∆˜#¢4dddddbñ◊˜'FÁC∞–¢&˜&FW#¢ÊˆÊRñ◊˜'FÁC∞–ß––¢Á7D'WGFˆ‚‚'WGFˆ„¶Ü˜fW"¿–•∂FF◊FW7FñC“'7Df˜&’7V&÷óD'WGFˆ‚%“‚'WGFˆ„¶Ü˜fW"∞–¢&6∂w&˜VÊB÷6ˆ∆˜#¢3#TC3"ñ◊˜'FÁC∞–¢6ˆ∆˜#¢4dddddbñ◊˜'FÁC∞–ß––¢Á7D'WGFˆ‚‚'WGFˆ‚¿–•∂FF◊FW7FñC“'7Df˜&’7V&÷óD'WGFˆ‚%“‚'WGFˆ‚∞–¢6ˆ∆˜#¢4dddddbñ◊˜'FÁC∞–ß––¢Á6÷∆¬÷◊WFVB≤6ˆ∆˜#¢3sÉsÇñ◊˜'FÁC≤fˆÁB◊6ó¶S£„Éá&V”≤––¶Fóe∂FF◊FW7FñC“'7DFFg&÷R%“≤&˜&FW"◊&FóW3£'É≤––•∂FF◊FW7FñC“'7EFˆˆ∆&$7FñˆÁ2%“≤Fó7∆ì¶ÊˆÊRñ◊˜'FÁC≤––•∂FF◊FW7FñC“'7Dfˆ˜FW"%“¬∂FF◊FW7FñC“'7E7FGW5vñFvWB%“≤Fó7∆ì¶ÊˆÊRñ◊˜'FÁC≤––¶fˆ˜FW"≤Fó7∆ì¶ÊˆÊRñ◊˜'FÁC≤––£¬˜7Gñ∆S‡–¢"""¬VÁ6fUˆ∆∆˜uˆáF÷√’G'VRê–†–¢2““““““““““&ñ∆ñÊwV¬G&Á6∆Fñˆ‚ÜV«W"“““““““““––•Tïı5E$î‰u2“∞–¢&V‚#¢∞–¢'Fv∆ñÊR#¢%ñ˜W"'W6ñÊW72¬÷FR6ñ◊∆W"‚"¿–¢&7W'&VÁEˆ&ó¢#¢$5U%$TÂB%U4î‰U52"¿–¢&FEˆfó'7Eˆ&ó¢#¢$FBñ˜W"fó'7B'W6ñÊW72FÚvWB7F'FVB‚"¿–¢'6ñFV&%ˆfˆ˜FW%Û#¢%6ñ◊∆RFˆˆ«2f˜"WfW'ñFí'W6ñÊW72‚"¿–¢'6ñFV&%ˆfˆ˜FW%Û"#¢$&ñ6Ü&(
+"6ˆÊÊV7FVBFÚ7W&6R"¿–¢&Êeˆ˜fW'fñWr#¢/	¯˙˜fW'fñWr"¿–¢&Êeˆ'W6ñÊW76W2#¢/	¯˙¢◊í'W6ñÊW76W2"¿–¢&Êe˜&ˆGV7G2#¢/	˘:b&ˆGV7G2b7Fˆ6≤"¿–¢&Êe˜6∆W2#¢/	˘π"&V6˜&B6∆R"¿–¢&ÊeˆWáVÁ6W2#¢/	˘+ÇWáVÁ6W2"¿–¢&Êe˜&W7Fˆ6∑2#¢/	˘:b7W∆ñW"&W7Fˆ6∑2"¿–¢&ÊeˆFñ«í#¢/	˘8RFñ«í&V6˜&G2"¿–¢&Êe˜&W˜'G2#¢/	˘8¢&W˜'G2"¿–¢'v&ÂˆÊıˆ&ó¢#¢$FBñ˜W"fó'7B'W6ñÊW72W6ñÊr¢Ø	¯˙¢◊í'W6ñÊW76W2¢¢ñ‚FÜR6ñFV&"‚"¿–¢&˜fW'fñWu˜FóF∆R#¢$ÜV∆∆Ú	˘≤"¿–¢&˜fW'fñWu˜7V"#¢$ÜW&Rw2vÜBw2ÜVÊñÊrB∂&óß“FˆFí‚"¿–¢'FˆFó5˜6∆W2#¢%FˆFíw26∆W2"¿–¢'FˆFó5ˆWáVÁ6W2#¢%FˆFíw2WáVÁ6W2"¿–¢'&ˆGV7G5ˆ6˜VÁB#¢%&ˆGV7G2"¿–¢&∆˜u˜7Fˆ6µˆóFV◊2#¢$∆˜r◊7Fˆ6≤óFV◊2"¿–¢'&V6VÁE˜6∆W2#¢%&V6VÁB6∆W2"¿–¢&Êı˜6∆W5˜ñWB#¢$ÊÚ6∆W2&V6˜&FVBñWB‚W6R¢Ø	˘π"&V6˜&B6∆R¢¢ñ‚FÜR6ñFV&"FÚ∆ˆrñ˜W"fó'7BG&Á67Fñˆ‚‚"¿–¢'7Fˆ6µ˜Fıˆ6ÜV6≤#¢%7Fˆ6≤FÚ6ÜV6≤"¿–¢&∆≈ˆ6VváE˜W#¢%ñ˜Rw&R∆¬6VváBW‚ÊÚ∆˜r◊7Fˆ6≤∆W'G2‚"¿–¢&&ó•˜FóF∆R#¢$◊í'W6ñÊW76W2"¿–¢&&ó•˜7V"#¢$÷ÊvR∆¬FÜR'W6ñÊW76W26ˆÊÊV7FVBFÚñ˜W"&ñ6Ü&FF&6R‚"¿–¢'ñ˜W%ˆ'W6ñÊW76W2#¢%ñ˜W"'W6ñÊW76W2"¿–¢&Êıˆ&ó•˜ñWB#¢%ñ˜RÜfV‚wBFFVB'W6ñÊW72ñWB‚"¿–¢&FEˆˆ&ó¢#¢$FB'W6ñÊW72"¿–¢&&ó•ˆÊ÷Uˆ∆&¬#¢$'W6ñÊW72Ê÷R"¿–¢&&ó•ˆ6Eˆ∆&¬#¢$'W6ñÊW726FVv˜'í"¿–¢&FEˆ&ó•ˆ'F‚#¢.˚»≤FB'W6ñÊW72"¿–¢&&ó•ˆ6Fñˆ‚#¢$V6Ç'W6ñÊW72÷ñÁFñÁ2óG2˜v‚6W&FRñÁfVÁF˜'í¬6∆W2¬ÊBWáVÁ6R&V6˜&G2ñ‚7W&6R‚"¿–¢'&ˆE˜FóF∆R#¢%&ˆGV7G2b7Fˆ6≤"¿–¢'&ˆE˜7V"#¢$∂VWG&6≤ˆbvÜB∂&óß“6V∆«2‚"¿–¢'F%˜&ˆEˆ∆ó7B#¢/	˘:b&ˆGV7B∆ó7B"¿–¢'F%ˆFE˜&ˆB#¢.˚»≤FB&ˆGV7B"¿–¢'F%ˆ7W7Fˆ’ˆGG"#¢/	¯˚~˚àÚ7W7Fˆ“GG&ñ'WFW2"¿–¢&Êı˜&ˆG5˜ñWB#¢$ÊÚ&ˆGV7G2ñWB‚FBñ˜W"fó'7B&ˆGV7Bñ‚FÜR¢Æ˚»≤FB&ˆGV7B¢¢F"‚"¿–¢'&ˆEˆÊ÷Uˆ∆&¬#¢%&ˆGV7BÊ÷RÚ6≤6ó¶R"¿–¢&˜VÊñÊu˜7Fˆ6≤#¢$˜VÊñÊr7Fˆ6≤á6∑2ˆóFV◊2í"¿–¢&∆˜u˜7Fˆ6µˆB#¢$∆˜r◊7Fˆ6≤∆W'BBá6∑2ˆóFV◊2í"¿–¢&'WññÊu˜&ñ6R#¢$'WññÊr&ñ6RW"6≤ˆóFV“Ñµ6Çí"¿–¢'6V∆∆ñÊu˜&ñ6R#¢%6V∆∆ñÊr&ñ6RW"6≤ˆóFV“Ñµ6Çí"¿–¢'6fU˜&ˆEˆ'F‚#¢%6fR&ˆGV7B"¿–¢'&ˆE˜6µˆÜV«#¢$FBV6Ç6ó¶R26W&FR&ˆGV7BÜRÊr‚7Vv"Sr¬7Vv"∂r¬6ˆˆ∂ñÊrˆñ¬S÷¬¬ÊB6ˆˆ∂ñÊrˆñ¬"¬í‚V6Ç6ó¶RÜ2óG2˜v‚7Fˆ6≤ÊB&ñ6S≤6∆RVÁFóGíó2FÜRÁV÷&W"ˆb6∑2ˆóFV◊2‚"¿–¢'&ˆEˆÊ÷U˜∆6VÜˆ∆FW"#¢&RÊr‚6ˆˆ∂ñÊrˆñ¬S÷¬"¿–¢'6∆W5˜FóF∆R#¢%&V6˜&B6∆R"¿–¢'6∆W5˜7V"#¢$∆ˆr6∆RVñ6∂«í¬6V∆V7Bñ÷VÁB÷WFÜˆB¬ÊB∂VW7Fˆ6≤WFFVB‚"¿–¢&ÊWu˜6∆UˆVÁG'í#¢$ÊWr6∆RVÁG'í"¿–¢'vÜEˆFñE˜ñ˜U˜6V∆¬#¢%vÜBFñBñ˜R6V∆√Ú"¿–¢'Gï˜6ˆ∆B#¢%VÁFóGí6ˆ∆Bá6∑2ˆóFV◊2í"¿–¢'VÊóE˜&ñ6Uˆ∆&¬#¢%6V∆∆ñÊr&ñ6RW"6≤ˆóFV“Ñµ6Çí"¿–¢&6ˆÊfó&’˜6∆Uˆ'F‚#¢$6ˆÊfó&“6∆R"¿–¢&Wá˜FóF∆R#¢$WáVÁ6W2"¿–¢&Wá˜7V"#¢$∂VW‚WñRˆ‚FÜR÷ˆÊWívˆñÊr˜WB‚"¿–¢&FEˆÂˆWá#¢$FB‚WáVÁ6R"¿–¢&Wáˆf˜%ˆ∆&¬#¢%vÜBv2FÜRWáVÁ6Rf˜#Ú"¿–¢&Wáˆ6Eˆ∆&¬#¢$WáVÁ6R6FVv˜'í"¿–¢&÷˜VÁEˆ∆&¬#¢$÷˜VÁBÑµ6Çí"¿–¢'6fUˆWáˆ'F‚#¢%6fRWáVÁ6R"¿–¢&WáˆÜó7F˜'í#¢$WáVÁ6RÜó7F˜'í"¿–¢'F˜F≈˜&V5ˆWá#¢%F˜F¬&V6˜&FVBWáVÁ6W2"¿–¢'&W7Fˆ6µ˜FóF∆R#¢%7W∆ñW"&W7Fˆ6∑2"¿–¢'&W7Fˆ6µ˜7V"#¢%&V6˜&BñÊ6ˆ÷ñÊr7Fˆ6≤FV∆ófW&ñW2FÚ&W∆VÊó6ÇñÁfVÁF˜'í‚"¿–¢'6V∆V7E˜&ˆE˜&W7Fˆ6≤#¢%6V∆V7B&ˆGV7B&W7Fˆ6∂VB"¿–¢'Gï˜&V6VófVB#¢%VÁFóGí&V6VófVBá6∑2ˆóFV◊2í"¿–¢&FV∆ófW'ïˆÊ˜FR#¢%7W∆ñW"˜"FV∆ófW'íÊ˜FR"¿–¢&6ˆÊfó&’˜&W7Fˆ6µˆ'F‚#¢$6ˆÊfó&“&W7Fˆ6≤"¿–¢&Fñ«ï˜FóF∆R#¢$Fñ«í&V6˜&G2"¿–¢&Fñ«ï˜7V"#¢%&WfñWr7V6ñfñ2Fíw26∆W2¬WáVÁ6W2¬ÊB˜fW&∆¬∆VFvW"7V÷÷'í‚"¿–¢&6Üˆ˜6UˆFFR#¢$6Üˆ˜6RFFR"¿–¢'6∆W5ˆˆÂˆFFR#¢%6∆W2ˆ‚FFR"¿–¢&WáˆˆÂˆFFR#¢$WáVÁ6W2ˆ‚FFR"¿–¢'6∆W5ˆ∆W75ˆWá#¢%6∆W2∆W72WáVÁ6W2"¿–¢'6∆W5ˆ6ˆ≈ˆFFR#¢$FFR"¿–¢'6∆W5ˆ6ˆ≈˜&ˆGV7B#¢%&ˆGV7B"¿–¢'6∆W5ˆ6ˆ≈˜VÁFóGí#¢%Gí"¿–¢'6∆W5ˆ6ˆ≈˜VÊóE˜&ñ6R#¢%VÊóB&ñ6R"¿–¢'6∆W5ˆ6ˆ≈˜F˜F¬#¢%F˜F¬Ñµ6Çí"¿–¢'6∆W5ˆ6ˆ≈˜ñ÷VÁB#¢%ñ÷VÁB"¿–¢'6∆W5ˆ6ˆ≈˜ñ÷VÁE˜&VfW&VÊ6R#¢%&VfW&VÊ6RÚ6ˆFR"¿–¢'&W˜'G5˜FóF∆R#¢%&W˜'G2bñÁ6ñváG2"¿–¢'&W˜'G5˜7V"#¢$˜fW&∆¬W&f˜&÷Ê6Rf˜"∂&óß“‚"¿–¢'F˜F≈˜6∆W5˜&Wb#¢%F˜F¬6∆W2&WfVÁVR"¿–¢&W7Eˆw&˜75˜&ˆfóB#¢$W7Fñ÷FVBw&˜72&ˆfóB"¿–¢'F˜F≈ˆWáVÁ6W2#¢%F˜F¬WáVÁ6W2"¿–¢&ÊWEˆ66Ö˜˜2#¢$ÊWB66Ç˜6óFñˆ‚"¿–¢&fˆ˜FW%ˆ6Fñˆ‚#¢$&ñ6Ü&(
+"'Vñ«Bf˜"WfW'ñFí'W6ñÊW76W2"¿–¢“¿–¢'7r#¢∞–¢'Fv∆ñÊR#¢$&ñ6Ü&ñ∂Ú¬ñ÷W&Üó6ó6áv‚"¿–¢&7W'&VÁEˆ&ó¢#¢$$î4Ñ$î44"¿–¢&FEˆfó'7Eˆ&ó¢#¢$ˆÊvW¶&ñ6Ü&ñ∂Úñ∑vÁ¶ñ∆í∑VÁ¶‚"¿–¢'6ñFV&%ˆfˆ˜FW%Û#¢%¶Ê&Üó6í∑v&ñ6Ü&ñ∂ñ∆6ñ∑R‚"¿–¢'6ñFV&%ˆfˆ˜FW%Û"#¢$&ñ6Ü&(
+"ñ÷WVÊvÊó6ávÊ7W&6R"¿–¢&Êeˆ˜fW'fñWr#¢/	¯˙◊VáF6&í"¿–¢&Êeˆ'W6ñÊW76W2#¢/	¯˙¢&ñ6Ü&¶ÊwR"¿–¢&Êe˜&ˆGV7G2#¢/	˘:b&ñFÜÊ7FˆÚ"¿–¢&Êe˜6∆W2#¢/	˘π"&V∂ˆFí÷W¶Ú"¿–¢&ÊeˆWáVÁ6W2#¢/	˘+Ç÷GV÷ó¶í"¿–¢&Êe˜&W7Fˆ6∑2#¢/	˘:b∑VˆÊvW¶7FˆÚ"¿–¢&ÊeˆFñ«í#¢/	˘8R&V∂ˆFí¶∂ñ∆6ñ∑R"¿–¢&Êe˜&W˜'G2#¢/	˘8¢&ó˜Fí"¿–¢'v&ÂˆÊıˆ&ó¢#¢$ˆÊvW¶&ñ6Ü&ñ∂Úñ∑vÁ¶∑WóFñ¢Ø	¯˙¢&ñ6Ü&¶ÊwR¢¢V÷&VÊí‚"¿–¢&˜fW'fñWu˜FóF∆R#¢$Ü&&í	˘≤"¿–¢&˜fW'fñWu˜7V"#¢$ÜñÊFóñÚñÊñˆVÊFV∆V∂Fñ∂∂&óß“∆VÚ‚"¿–¢'FˆFó5˜6∆W2#¢$÷W¶Úñ∆VÚ"¿–¢'FˆFó5ˆWáVÁ6W2#¢$÷GV÷ó¶íñ∆VÚ"¿–¢'&ˆGV7G5ˆ6˜VÁB#¢$&ñFÜ"¿–¢&∆˜u˜7Fˆ6µˆóFV◊2#¢$&ñFÜ¶ñÊ¶ˆ∂&ñ&ñ∑Vó6Ü"¿–¢'&V6VÁE˜6∆W2#¢$÷W¶ÚñÜófí∂&ñ'VÊí"¿–¢&Êı˜6∆W5˜ñWB#¢$Ü∑VÊ÷W¶Úñ∆óñ˜&V∂ˆFóv&FÚ‚GV÷ñ¢Ø	˘π"&V∂ˆFí÷W¶Ú¢¢∑W&V∂ˆFí◊V÷∆v∂Úv∑vÁ¶‚"¿–¢'7Fˆ6µ˜Fıˆ6ÜV6≤#¢%7FˆÚñ∑V∂wV"¿–¢&∆≈ˆ6VváE˜W#¢$∂ñ∆∂óGR∂ñ∂Ú6v‚Ü∑VÊFÜFÜ&í¶WVÊwVgRv7FˆÚ‚"¿–¢&&ó•˜FóF∆R#¢$&ñ6Ü&¶ÊwR"¿–¢&&ó•˜7V"#¢%6ñ÷÷ñ&ñ6Ü&¶˜FR¶ñ∆ó¶˜VÊvÊó6áv∑vVÁñR÷gV÷Úv∂Úv&ñ6Ü&‚"¿–¢'ñ˜W%ˆ'W6ñÊW76W2#¢$&ñ6Ü&¶∂Ú"¿–¢&Êıˆ&ó•˜ñWB#¢$&FÚáV¶ˆÊvW¶&ñ6Ü&ñ˜ñ˜FR‚"¿–¢&FEˆˆ&ó¢#¢$ˆÊvW¶&ñ6Ü&"¿–¢&&ó•ˆÊ÷Uˆ∆&¬#¢$¶ñÊ∆&ñ6Ü&"¿–¢&&ó•ˆ6Eˆ∆&¬#¢$ñÊñ&ñ6Ü&"¿–¢&FEˆ&ó•ˆ'F‚#¢.˚»≤ˆÊvW¶&ñ6Ü&"¿–¢&&ó•ˆ6Fñˆ‚#¢$∂ñ∆&ñ6Ü&ñÊ7FˆÚ¬÷W¶Ú¬Ê&V∂ˆFí¶∂R¶÷GV÷ó¶í∂óV∂VR∂Fñ∂7W&6R‚"¿–¢'&ˆE˜FóF∆R#¢$&ñFÜÊ7FˆÚ"¿–¢'&ˆE˜7V"#¢$gVFñ∆ñ&ñFÜ¶ñÊ¶˜WßvÊ∂&óß“‚"¿–¢'F%˜&ˆEˆ∆ó7B#¢/	˘:b˜&ˆFÜñ&ñFÜ"¿–¢'F%ˆFE˜&ˆB#¢.˚»≤ˆÊvW¶&ñFÜ"¿–¢'F%ˆ7W7Fˆ’ˆGG"#¢/	¯˚~˚àÚ6ñf÷«V“"¿–¢&Êı˜&ˆG5˜ñWB#¢$Ü∑VÊ&ñFÜ&FÚ‚ˆÊvW¶&ñFÜñ∂Úñ∑vÁ¶∂Fñ∂¢Æ˚»≤ˆÊvW¶&ñFÜ¢¢‚"¿–¢'&ˆEˆÊ÷Uˆ∆&¬#¢$¶ñÊ∆&ñFÜÚV∑V'vv∂óFí"¿–¢&˜VÊñÊu˜7Fˆ6≤#¢%7FˆÚñ∑VÁ¶ñá∂óFí˜fóÊFRí"¿–¢&∆˜u˜7Fˆ6µˆB#¢%FÜFÜ&í7FˆÚñ∂ñfñ∂ñá∂óFí˜fóÊFRí"¿–¢&'WññÊu˜&ñ6R#¢$&Víñ∑VÁVÁV∑v∂óFíˆ∂óÊFRÑµ6Çí"¿–¢'6V∆∆ñÊu˜&ñ6R#¢$&Víñ∑WW¶∑v∂óFíˆ∂óÊFRÑµ6Çí"¿–¢'6fU˜&ˆEˆ'F‚#¢$ÜñfFÜí&ñFÜ"¿–¢'&ˆE˜6µˆÜV«#¢$ˆÊvW¶∂ñ∆V∑V'v∂÷&ñFÜFˆfWFíÜ÷b‚7V∂&íSr¬7V∂&í∂r¬÷gWFS÷¬¬Ê÷gWF"¬í‚∂ñ∆V∑V'vVÊ7FˆÚÊ&Víñ∂S≤ñFFíñ÷W¶ÚÊí∂óFí˜fóÊFR‚"¿–¢'&ˆEˆÊ÷U˜∆6VÜˆ∆FW"#¢&÷b‚÷gWFñ∑Wñ∂S÷¬"¿–¢'6∆W5˜FóF∆R#¢%&V∂ˆFí÷W¶Ú"¿–¢'6∆W5˜7V"#¢%&V∂ˆFí÷W¶ÚÜ&∂¬6ÜwVÊ¶ññ÷∆óÚ¬ÊW66ó6ÜR7FˆÚ‚"¿–¢&ÊWu˜6∆UˆVÁG'í#¢$ñÊvó¶÷W¶Ú÷ñ"¿–¢'vÜEˆFñE˜ñ˜U˜6V∆¬#¢%V÷WW¶ÊñÊìÚ"¿–¢'Gï˜6ˆ∆B#¢$ñFFíñ∆óñ˜Wßvá∂óFí˜fóÊFRí"¿–¢'VÊóE˜&ñ6Uˆ∆&¬#¢$&Víñ∑WW¶∑v∂óFíˆ∂óÊFRÑµ6Çí"¿–¢&6ˆÊfó&’˜6∆Uˆ'F‚#¢%FÜñ&óFó6Ü÷W¶Ú"¿–¢&Wá˜FóF∆R#¢$÷GV÷ó¶í"¿–¢&Wá˜7V"#¢$gVFñ∆ñW6¶ñÊ¶˜Fˆ∂Ê¶Rñ&ñ6Ü&‚"¿–¢&FEˆÂˆWá#¢$ˆÊvW¶÷GV÷ó¶í"¿–¢&Wáˆf˜%ˆ∆&¬#¢$÷GV÷ó¶íñ∆ñ∑WvñÊñÊìÚ"¿–¢&Wáˆ6Eˆ∆&¬#¢$∑VÊFí∆÷GV÷ó¶í"¿–¢&÷˜VÁEˆ∆&¬#¢$∂ñ6íÑµ6Çí"¿–¢'6fUˆWáˆ'F‚#¢$ÜñfFÜí÷GV÷ó¶í"¿–¢&WáˆÜó7F˜'í#¢$Üó7F˜&ññ÷GV÷ó¶í"¿–¢'F˜F≈˜&V5ˆWá#¢$ßV÷∆ñ÷GV÷ó¶íñ∆óñ˜&V∂ˆFóv"¿–¢'&W7Fˆ6µ˜FóF∆R#¢$∑VˆÊvW¶7FˆÚ"¿–¢'&W7Fˆ6µ˜7V"#¢%&V∂ˆFí÷ó¶ñvÚ÷óññ∆óñˆñÊvñ∑VˆÊvW¶7FˆÚ‚"¿–¢'6V∆V7E˜&ˆE˜&W7Fˆ6≤#¢$6ÜwV&ñFÜñ∆óñˆˆÊvWßv"¿–¢'Gï˜&V6VófVB#¢$ñFFíñ∆óñ˜ˆ∂V∆Wvá∂óFí˜fóÊFRí"¿–¢&FV∆ófW'ïˆÊ˜FR#¢$÷V∆W¶Úñ◊6÷&¶¶íR◊¶ñvÚ"¿–¢&6ˆÊfó&’˜&W7Fˆ6µˆ'F‚#¢%FÜñ&óFó6Ü◊¶ñvÚ"¿–¢&Fñ«ï˜FóF∆R#¢%&V∂ˆFí¶∂ñ∆6ñ∑R"¿–¢&Fñ«ï˜7V"#¢$∂wV÷W¶Ú¬÷GV÷ó¶í¬Ê◊VáF6&ív6ñ∑R÷áW7W6í‚"¿–¢&6Üˆ˜6UˆFFR#¢$6ÜwVF&VÜR"¿–¢'6∆W5ˆˆÂˆFFR#¢$÷W¶ÚñF&VÜRÜñí"¿–¢&WáˆˆÂˆFFR#¢$÷GV÷ó¶íñF&VÜRÜñí"¿–¢'6∆W5ˆ∆W75ˆWá#¢$÷W¶Ú&Fñ÷GV÷ó¶í"¿–¢'6∆W5ˆ6ˆ≈ˆFFR#¢%F&VÜR"¿–¢'6∆W5ˆ6ˆ≈˜&ˆGV7B#¢$&ñFÜ"¿–¢'6∆W5ˆ6ˆ≈˜VÁFóGí#¢$ñFFí"¿–¢'6∆W5ˆ6ˆ≈˜VÊóE˜&ñ6R#¢$&Ví"¿–¢'6∆W5ˆ6ˆ≈˜F˜F¬#¢$ßV÷∆Ñµ6Çí"¿–¢'6∆W5ˆ6ˆ≈˜ñ÷VÁB#¢$÷∆óÚ"¿–¢'6∆W5ˆ6ˆ≈˜ñ÷VÁE˜&VfW&VÊ6R#¢$∑V÷'V∑V÷'R"¿–¢'&W˜'G5˜FóF∆R#¢%&ó˜FíÊF∑vñ◊R"¿–¢'&W˜'G5˜7V"#¢%WFVÊF¶ívßV÷∆v∂&óß“‚"¿–¢'F˜F≈˜6∆W5˜&Wb#¢$ßV÷∆ñ÷FÚñ÷W¶Ú"¿–¢&W7Eˆw&˜75˜&ˆfóB#¢$÷∂Fó&ñÚñfñFvÜfí"¿–¢'F˜F≈ˆWáVÁ6W2#¢$ßV÷∆ñ÷GV÷ó¶í"¿–¢&ÊWEˆ66Ö˜˜2#¢%6∆ñÚÜ∆ó6í∆fVFÜ"¿–¢&fˆ˜FW%ˆ6Fñˆ‚#¢$&ñ6Ü&(
+"ñ÷V¶VÊwv∑v¶ñ∆íñ&ñ6Ü&¶∂ñ∆6ñ∑R"¿–¢––ß––†–†–¶FVbBÜ∂Wí¬∆Ês“&V‚"¬¢¶∑v&w2ì†–¢FWáB“Tïı5E$î‰u2ÊvWBÜ∆Êr¬Tïı5E$î‰u5≤&V‚%“íÊvWBÜ∂Wíê–¢ñbFWáBó2ÊˆÊS†–¢FWáB“vWE˜FWáBÜ∂Wí¬∆Ês÷∆Êrê–¢&WGW&‚FWáBÊf˜&÷BÇ¢¶∑v&w2íñb∑v&w2V«6RFWá@–†–†–§Ùddƒî‰Uı5î‰5Ù4Ù’Ù‰TÂB“7BÊ6ˆ◊ˆÊVÁG2Ác"Ê6ˆ◊ˆÊVÁBÄ–¢&&ñ6Ü&ˆˆff∆ñÊU˜7ñÊ2"¿–¢áF÷√“#∆Fób&ñ÷ÜñFFV„“wG'VRs„¬ˆFóc‚"¿–¢ß3“ÖFÇÖıˆfñ∆UıÚíÁ&VÁBÚ'7FFñ2"Ú&ˆff∆ñÊR"Ú&'&ñFvRÊß2"íÁ&VE˜FWáBÄ–¢VÊ6ˆFñÊs“'WFb”Ç –¢í¿–¢ê–†–¶FVb&WVó&U˜6ñvÊVEˆñÂˆ˜vÊW"Çì†–¢&WVó&VE˜6WGFñÊw2“∞–¢'&VFó&V7E˜W&í"¿–¢&6ˆˆ∂ñU˜6V7&WB"¿–¢&6∆ñVÁEˆñB"¿–¢&6∆ñVÁE˜6V7&WB"¿–¢'6W'fW%ˆ÷WFFF˜W&¬"¿–¢––¢G'ì†–¢WFÖ˜6WGFñÊw2“7BÁ6V7&WG5≤&WFÇ%––¢WÜ6WBÑ∂WîW'&˜"¬7G&V÷∆óE6V7&WDÊ˜Df˜VÊDW'&˜"ì†–¢WFÖ˜6WGFñÊw2“ÊˆÊP–†–¢ñbÊ˜BWFÖ˜6WGFñÊw2˜"ÁíÄ–¢Ê˜B7G"ÜWFÖ˜6WGFñÊw2ÊvWBÜ∂Wí¬""ííÁ7G&óÇíf˜"∂Wíñ‚&WVó&VE˜6WGFñÊw0–¢ì†–¢7BÊW'&˜"Ä–¢$vˆˆv∆R6ñv‚÷ñ‚ó2Ê˜B6ˆÊfñwW&VB‚FBFÜR∂WFÖ“6WGFñÊw2g&ˆ“ –¢"Á7G&V÷∆óB˜6V7&WG2ÁFˆ÷¬ÊWÜ◊∆RFÚ7G&V÷∆óB6∆˜VB6V7&WG2‚ –¢ê–¢7BÁ7F˜Çê–†–¢ñbÊ˜B7BÁW6W"Êó5ˆ∆ˆvvVEˆñ„†–¢7BÁFóF∆RÇ$&ñ6Ü&÷ÊvW""ê–¢7BÁw&óFRÇ%6ñv‚ñ‚vóFÇvˆˆv∆RFÚ66W72ñ˜W"'W6ñÊW72&V6˜&G2‚"ê–¢7BÊ'WGFˆ‚Ç$6ˆÁFñÁVRvóFÇvˆˆv∆R"¬ˆÂˆ6∆ñ6≥◊7BÊ∆ˆvñ‚¬GóS“'&ñ÷'í"ê–¢7BÁ7F˜Çê–†–¢˜vÊW%ˆV÷ñ¬“7G"á7BÁW6W"ÊvWBÇ&V÷ñ¬"¬""ííÁ7G&óÇíÊ∆˜vW"Çê–¢ñbÊ˜B˜vÊW%ˆV÷ñ¬˜"Ê˜B7BÁW6W"ÊvWBÇ&V÷ñ≈˜fW&ñfñVB"¬f«6Rì†–¢7BÊW'&˜"Ç%6ñv‚ñ‚vóFÇvˆˆv∆R66˜VÁBFÜBÜ2fW&ñfñVBV÷ñ¬FG&W72‚"ê–¢7BÁ7F˜Çê–¢&WGW&‚˜vÊW%ˆV÷ñ¿–†–†–¶˜vÊW%ˆV÷ñ¬“&WVó&U˜6ñvÊVEˆñÂˆ˜vÊW"Çê–†–†–§7BÊ66ÜU˜&W6˜W&6P–¶FVbñÊóFñ∆ó¶Uˆ&ñ6Ü&ˆFF&6Rá66ÜV÷ˆfñÊvW'&ñÁBì†–¢6WGWˆ&ñ6Ü&Ê7&VFUˆ&ñ6Ü&ˆFF&6RÇê–†–†–¢2&R◊'V‚66ÜVBñÊóFñ∆ó¶Fñˆ‚vÜVÊWfW"FÜRFF&6R÷ñw&Fñˆ‚6ˆFR6ÜÊvW2‡–ß66ÜV÷ˆfñÊvW'&ñÁB“Ü6Ü∆ñ"Á6Ü#SbÄ–¢ÖFÇÖıˆfñ∆UıÚíÁ&VÁBÚ'6WGWˆ&ñ6Ü&Áí"íÁ&VEˆ'óFW2Çê–¢íÊÜWÜFñvW7BÇê–†–ßG'ì†–¢ñÊóFñ∆ó¶Uˆ&ñ6Ü&ˆFF&6Rá66ÜV÷ˆfñÊvW'&ñÁBê–¶WÜ6WB'VÁFñ÷TW'&˜"2W'&˜#†–¢7BÊW'&˜"á7G"ÜW'&˜"íê–¢7BÁ7F˜Çê–†–¶ñb&7W7Fˆ’ˆGG&ñ'WFW2"Ê˜Bñ‚7BÁ6W76ñˆÂ˜7FFS†–¢7BÁ6W76ñˆÂ˜7FFRÊ7W7Fˆ’ˆGG&ñ'WFW2“∑––†–†–¶FVbvWEˆ6ˆÊ‚Çì†–¢&WGW&‚˜W&FñˆÁ2ÊvWEˆF%ˆ6ˆÊÊV7Fñˆ‚Çê–†–†–¶FVbó5ˆGW∆ñ6FU˜&VfW&VÊ6Ráñ÷VÁE˜&Vc¢7G"¬˜vÊW%ˆV÷ñ√¢7G"í”‚&ˆˆ√†–¢ñbÊ˜Bñ÷VÁE˜&Vc†–¢&WGW&‚f«6P–¢6ˆÊ‚“vWEˆ6ˆÊ‚Çê–¢G'ì†–¢7W"“6ˆÊ‚Ê7W'6˜"Çê–¢7W"ÊWÜV7WFRÄ–¢"" –¢4TƒT5B–¢e$Ù“6∆W20–¢§Ùî‚'W6ñÊW76W2"Ù‚"Ê'W6ñÊW75ˆñB“2Ê'W6ñÊW75ˆñ@–¢tÑU$R"Ê˜vÊW%ˆV÷ñ¬“W0–¢‰BUU"ÖE$î“á2Áñ÷VÁE˜&VfW&VÊ6Ríí“W0–¢ƒî‘ïB–¢"""¿–¢Ü˜vÊW%ˆV÷ñ¬¬ñ÷VÁE˜&VbÁ7G&óÇíÁWW"Çíí¿–¢ê–¢&WGW&‚7W"ÊfWF6ÜˆÊRÇíó2Ê˜BÊˆÊP–¢fñÊ∆«ì†–¢6ˆÊ‚Ê6∆˜6RÇê–†–†–¶FVb÷ˆÊWíáf«VRì†–¢&WGW&‚b$µ6Ç∂f∆ˆBáf«VR˜"ì¢¬„&g“ –†–†–¢2““““““““““FF&6RÜV«W"VW&ñW2“““““““““––§7BÊ66ÜUˆFFáGF√”¬6Ü˜u˜7ñÊÊW#‘f«6Rê–¶FVbvWEˆ∆≈ˆ'W6ñÊW76W2Ü˜vÊW%ˆV÷ñ¬ì†–¢6ˆÊ‚“vWEˆ6ˆÊ‚Çê–¢G'ì†–¢7W"“6ˆÊ‚Ê7W'6˜"Çê–¢7W"ÊWÜV7WFRÄ–¢"" –¢4TƒT5B'W6ñÊW75ˆñB¬'W6ñÊW75ˆÊ÷R¬'W6ñÊW75˜GóP–¢e$Ù“'W6ñÊW76W0–¢tÑU$R˜vÊW%ˆV÷ñ¬“W0–¢ı$DU"%í'W6ñÊW75ˆñB40–¢"""¿–¢Ü˜vÊW%ˆV÷ñ¬¬í¿–¢ê–¢&WGW&‚∂Fñ7Bá&˜ríf˜"&˜rñ‚7W"ÊfWF6Ü∆¬Çï––¢fñÊ∆«ì†–¢6ˆÊ‚Ê6∆˜6RÇê–†–†–§7BÊ66ÜUˆFFáGF√”2¬6Ü˜u˜7ñÊÊW#‘f«6Rê–¶FVbvWEˆ'W6ñÊW75˜&ˆGV7G2Ü&ñB¬˜vÊW%ˆV÷ñ¬ì†–¢6ˆÊ‚“vWEˆ6ˆÊ‚Çê–¢G'ì†–¢7W"“6ˆÊ‚Ê7W'6˜"Çê–¢7W"ÊWÜV7WFRÇ"" –¢4TƒT5BÁ&ˆGV7EˆñB¬Á&ˆGV7EˆÊ÷R¬Ê'WññÊu˜&ñ6R¬Á6V∆∆ñÊu˜&ñ6R¿–¢Á7Fˆ6µ˜VÁFóGí¬Á&V˜&FW%ˆ∆WfV¬¿–¢Êˆff∆ñÊU˜&ˆGV7EˆñC£ßFWáB2ˆff∆ñÊU˜&ˆGV7Eˆñ@–¢e$Ù“&ˆGV7G2 –¢§Ùî‚'W6ñÊW76W2"Ù‚"Ê'W6ñÊW75ˆñB“Ê'W6ñÊW75ˆñ@–¢tÑU$RÊ'W6ñÊW75ˆñB“W2‰B"Ê˜vÊW%ˆV÷ñ¬“W0–¢ı$DU"%íÁ&ˆGV7EˆÊ÷R40–¢"""¬Ü&ñB¬˜vÊW%ˆV÷ñ¬íê–¢&WGW&‚∂Fñ7Bá&˜ríf˜"&˜rñ‚7W"ÊfWF6Ü∆¬Çï––¢fñÊ∆«ì†–¢6ˆÊ‚Ê6∆˜6RÇê–†–†–¶FVbvWEˆ'W6ñÊW75ˆ˜fW'fñWuˆFFÜ&ñB¬˜vÊW%ˆV÷ñ¬¬FˆFíì†–¢6ˆÊ‚“vWEˆ6ˆÊ‚Çê–¢G'ì†–¢7W"“6ˆÊ‚Ê7W'6˜"Çê–¢7W"ÊWÜV7WFRÄ–¢"" –¢4TƒT5@–¢4ÙƒU44RÇÄ–¢4TƒT5B5T“á2ÁF˜F≈ˆ÷˜VÁBê–¢e$Ù“6∆W20–¢§Ùî‚'W6ñÊW76W2"Ù‚"Ê'W6ñÊW75ˆñB“2Ê'W6ñÊW75ˆñ@–¢tÑU$R2Ê'W6ñÊW75ˆñB“W0–¢‰B"Ê˜vÊW%ˆV÷ñ¬“W0–¢‰B2Á6∆UˆFFR„“W0–¢‰B2Á6∆UˆFFR¬W2≤îÂDU%d¬sFíp–¢í¬í2FˆFó5˜6∆W2¿–¢4ÙƒU44RÇÄ–¢4TƒT5B5T“ÜRÊ÷˜VÁBê–¢e$Ù“WáVÁ6W2P–¢§Ùî‚'W6ñÊW76W2"Ù‚"Ê'W6ñÊW75ˆñB“RÊ'W6ñÊW75ˆñ@–¢tÑU$RRÊ'W6ñÊW75ˆñB“W0–¢‰B"Ê˜vÊW%ˆV÷ñ¬“W0–¢‰BRÊWáVÁ6UˆFFR„“W0–¢‰BRÊWáVÁ6UˆFFR¬W2≤îÂDU%d¬sFíp–¢í¬í2FˆFó5ˆWáVÁ6W0–¢"""¿–¢Ü&ñB¬˜vÊW%ˆV÷ñ¬¬FˆFí¬FˆFí¬&ñB¬˜vÊW%ˆV÷ñ¬¬FˆFí¬FˆFíí¿–¢ê–¢F˜F«2“Fñ7BÜ7W"ÊfWF6ÜˆÊRÇíê–†–¢7W"ÊWÜV7WFRÄ–¢"" –¢4TƒT5BbÁ6∆UˆñB¬bÁ6∆UˆFí¬bÁ6∆UˆFFR¬bÁ&ˆGV7EˆÊ÷R¿–¢bÁVÁFóGí¬bÁVÊóE˜&ñ6R¬bÊ'WññÊu˜&ñ6R¬bÁF˜F¬¿–¢bÊW7Fñ÷FVE˜&ˆfóB¬bÁñ÷VÁEˆ÷WFÜˆB¬bÁñ÷VÁE˜&VfW&VÊ6P–¢e$Ù“Fñ«ï˜6∆W5˜fñWr`–¢§Ùî‚'W6ñÊW76W2"Ù‚"Ê'W6ñÊW75ˆñB“bÊ'W6ñÊW75ˆñ@–¢tÑU$RbÊ'W6ñÊW75ˆñB“W2‰B"Ê˜vÊW%ˆV÷ñ¬“W0–¢ı$DU"%íbÁ6∆UˆFFRDU40–¢ƒî‘ïBÄ–¢"""¿–¢Ü&ñB¬˜vÊW%ˆV÷ñ¬í¿–¢ê–¢&V6VÁE˜6∆W2“∂Fñ7Bá&˜ríf˜"&˜rñ‚7W"ÊfWF6Ü∆¬Çï––¢f˜"&˜rñ‚&V6VÁE˜6∆W3†–¢&˜u≤'6∆UˆFí%““&˜u≤'6∆UˆFí%“Êó6ˆf˜&÷BÇê–†–¢7W"ÊWÜV7WFRÄ–¢"" –¢4TƒT5BÁ&ˆGV7EˆñB¬Á&ˆGV7EˆÊ÷R¬Ê'WññÊu˜&ñ6R¬Á6V∆∆ñÊu˜&ñ6R¿–¢Á7Fˆ6µ˜VÁFóGí¬Á&V˜&FW%ˆ∆WfV¬¿–¢Êˆff∆ñÊU˜&ˆGV7EˆñC£ßFWáB2ˆff∆ñÊU˜&ˆGV7Eˆñ@–¢e$Ù“&ˆGV7G2 –¢§Ùî‚'W6ñÊW76W2"Ù‚"Ê'W6ñÊW75ˆñB“Ê'W6ñÊW75ˆñ@–¢tÑU$RÊ'W6ñÊW75ˆñB“W2‰B"Ê˜vÊW%ˆV÷ñ¬“W0–¢ı$DU"%íÁ&ˆGV7EˆÊ÷R40–¢"""¿–¢Ü&ñB¬˜vÊW%ˆV÷ñ¬í¿–¢ê–¢&ˆGV7G2“∂Fñ7Bá&˜ríf˜"&˜rñ‚7W"ÊfWF6Ü∆¬Çï––¢&WGW&‚∞–¢¢ßF˜F«2¿–¢'&V6VÁE˜6∆W2#¢&V6VÁE˜6∆W2¿–¢'&ˆGV7G2#¢&ˆGV7G2¿–¢––¢fñÊ∆«ì†–¢6ˆÊ‚Ê6∆˜6RÇê–†–†–¶FVb7ñÊ5ˆˆff∆ñÊU˜6∆W2Ü'W6ñÊW72¬&ˆGV7G2¬∆Êrì†–¢&ñB“ñÁBÜ'W6ñÊW75≤&'W6ñÊW75ˆñB%“ê–¢6µˆñG2“6WBá7BÁ6W76ñˆÂ˜7FFRÊvWBÇ&ˆff∆ñÊUˆ6µˆñG2"¬µ“íê–¢6µ˜&ˆGV7EˆñG2“6WBá7BÁ6W76ñˆÂ˜7FFRÊvWBÇ&ˆff∆ñÊUˆ6µ˜&ˆGV7EˆñG2"¬µ“íê–¢6ˆ◊ˆÊVÁEˆ∂Wí“b&ˆff∆ñÊR◊7ñÊ2◊∂&ñG“ –¢6ˆ◊ˆÊVÁE˜7FFR“7BÁ6W76ñˆÂ˜7FFRÊvWBÜ6ˆ◊ˆÊVÁEˆ∂Wí¬∑“ê–¢VÊFñÊu˜6ñvÊGW&R“6ˆ◊ˆÊVÁE˜7FFRÊvWBÇ'VÊFñÊu˜6ñvÊGW&R"¬%µ“"ê–¢VÊFñÊu˜&ˆGV7G5˜6ñvÊGW&R“6ˆ◊ˆÊVÁE˜7FFRÊvWBÄ–¢'VÊFñÊu˜&ˆGV7G5˜6ñvÊGW&R"¬%µ“ –¢ê–¢&W7V«B“Ùddƒî‰Uı5î‰5Ù4Ù’Ù‰TÂBÄ–¢FF◊∞–¢&˜vÊW%ˆV÷ñ¬#¢˜vÊW%ˆV÷ñ¬¿–¢&'W6ñÊW75ˆñB#¢&ñB¿–¢&'W6ñÊW75ˆÊ÷R#¢'W6ñÊW75≤&'W6ñÊW75ˆÊ÷R%“¿–¢'&ˆGV7G2#¢&ˆGV7G2¿–¢&6µˆñG2#¢6˜'FVBÜ6µˆñG2í¿–¢&6µ˜&ˆGV7EˆñG2#¢6˜'FVBÜ6µ˜&ˆGV7EˆñG2í¿–¢'VÊFñÊu˜6ñvÊGW&R#¢VÊFñÊu˜6ñvÊGW&R¿–¢'VÊFñÊu˜&ˆGV7G5˜6ñvÊGW&R#¢VÊFñÊu˜&ˆGV7G5˜6ñvÊGW&R¿–¢“¿–¢FVfV«C◊∞–¢&6F∆ˆu˜&VGí#¢6ˆ◊ˆÊVÁE˜7FFRÊvWBÇ&6F∆ˆu˜&VGí"¬f«6Rí¿–¢'VÊFñÊu˜6∆W2#¢6ˆ◊ˆÊVÁE˜7FFRÊvWBÇ'VÊFñÊu˜6∆W2"¬µ“í¿–¢'VÊFñÊu˜6ñvÊGW&R#¢VÊFñÊu˜6ñvÊGW&R¿–¢'VÊFñÊu˜&ˆGV7G2#¢6ˆ◊ˆÊVÁE˜7FFRÊvWBÇ'VÊFñÊu˜&ˆGV7G2"¬µ“í¿–¢'VÊFñÊu˜&ˆGV7G5˜6ñvÊGW&R#¢VÊFñÊu˜&ˆGV7G5˜6ñvÊGW&R¿–¢&'&ñFvUˆW'&˜"#¢6ˆ◊ˆÊVÁE˜7FFRÊvWBÇ&'&ñFvUˆW'&˜""í¿–¢“¿–¢ˆÂˆ6F∆ˆu˜&VGïˆ6ÜÊvS÷∆÷&F¢ÊˆÊR¿–¢ˆÂ˜VÊFñÊu˜6∆W5ˆ6ÜÊvS÷∆÷&F¢ÊˆÊR¿–¢ˆÂ˜VÊFñÊu˜6ñvÊGW&Uˆ6ÜÊvS÷∆÷&F¢ÊˆÊR¿–¢ˆÂ˜VÊFñÊu˜&ˆGV7G5ˆ6ÜÊvS÷∆÷&F¢ÊˆÊR¿–¢ˆÂ˜VÊFñÊu˜&ˆGV7G5˜6ñvÊGW&Uˆ6ÜÊvS÷∆÷&F¢ÊˆÊR¿–¢ˆÂˆ'&ñFvUˆW'&˜%ˆ6ÜÊvS÷∆÷&F¢ÊˆÊR¿–¢∂Wì÷6ˆ◊ˆÊVÁEˆ∂Wí¿–¢ê–†–¢Ê˜Fñ6R“7BÁ6W76ñˆÂ˜7FFRÁ˜Ç&ˆff∆ñÊU˜7ñÊ5ˆÊ˜Fñ6R"¬ÊˆÊRê–¢&ˆGV7EˆÊ˜Fñ6R“7BÁ6W76ñˆÂ˜7FFRÁ˜Ç&ˆff∆ñÊU˜&ˆGV7E˜7ñÊ5ˆÊ˜Fñ6R"¬ÊˆÊRê–¢&ˆGV7EˆW'&˜'5ˆÊ˜Fñ6R“7BÁ6W76ñˆÂ˜7FFRÁ˜Ä–¢&ˆff∆ñÊU˜&ˆGV7E˜7ñÊ5ˆW'&˜'2"¬ÊˆÊP–¢ê–¢ñb&ˆGV7EˆÊ˜Fñ6S†–¢7BÁ7V66W72Ä–¢b%7ñÊ6VB∑&ˆGV7EˆÊ˜Fñ6W“ˆff∆ñÊR&ˆGV7Bá2í‚ –¢ñb∆Êr”“&V‚ –¢V«6Rb$&ñFÜ∑&ˆGV7EˆÊ˜Fñ6W“¶Ê¶Rñ◊FÊFÚ¶ñ÷W6v¶ó6áv‚ –¢ê–¢ñb&ˆGV7EˆW'&˜'5ˆÊ˜Fñ6S†–¢7BÊW'&˜"Ç$ˆff∆ñÊR&ˆGV7G2ÊVVBGFVÁFñˆ„¢"≤""Ê¶ˆñ‚á&ˆGV7EˆW'&˜'5ˆÊ˜Fñ6Ríê–¢ñbÊ˜Fñ6S†–¢ñbÊ˜Fñ6U≤'7Fˆ6µˆ6ˆÊf∆ñ7B%”†–¢7BÁv&ÊñÊrÄ–¢b%7ñÊ6VB∂Ê˜Fñ6U≤v6˜VÁBu◊“ˆff∆ñÊR6∆Rá2í‚6ˆ÷R7Fˆ6≤ó2Ê˜r&V∆˜r¶W&Û≤ –¢'∆V6R6ÜV6≤FÜR7Fˆ6≤∆WfV«2‚ –¢ñb∆Êr”“&V‚ –¢V«6Rb$÷W¶Ú∂Ê˜Fñ6U≤v6˜VÁBu◊“ñÊ¶Rñ◊FÊFÚñ÷W6v¶ó6áv‚ –¢$&FÜíñ7FˆÚñ∂Ú6ÜñÊíñ6ñgW&ì≤FfFÜ∆í∂wVfóvÊvÚgñ7FˆÚ‚ –¢ê–¢V«6S†–¢7BÁ7V66W72Ä–¢b%7ñÊ6VB∂Ê˜Fñ6U≤v6˜VÁBu◊“ˆff∆ñÊR6∆Rá2í‚ –¢ñb∆Êr”“&V‚ –¢V«6Rb$÷W¶Ú∂Ê˜Fñ6U≤v6˜VÁBu◊“ñÊ¶Rñ◊FÊFÚñ÷W6v¶ó6áv‚ –¢ê–†–¢'&ñFvUˆW'&˜"“vWFGG"á&W7V«B¬&'&ñFvUˆW'&˜""¬ÊˆÊRê–¢ñb'&ñFvUˆW'&˜#†–¢7BÊW'&˜"Üb$ˆff∆ñÊR7F˜&vRW'&˜#¢∂'&ñFvUˆW'&˜'“"ê–¢&WGW&‡–¢ñbvWFGG"á&W7V«B¬&6F∆ˆu˜&VGí"¬f«6Rì†–¢7BÊ6Fñˆ‚Ä–¢%FÜó2FWfñ6Rw2&ˆGV7B∆ó7Bó26fVBf˜"ˆff∆ñÊR6ÜV6∂˜WB‚ –¢ñb∆Êr”“&V‚ –¢V«6R$˜&ˆFÜñ&ñFÜñ∂ñfÜñ∂íñ÷VÜñfFÜóv∑v÷W¶ÚñÊ¶Rñ◊FÊFÚ‚ –¢ê–†–¢VÊFñÊu˜&ˆGV7G2“vWFGG"á&W7V«B¬'VÊFñÊu˜&ˆGV7G2"¬ÊˆÊRê–¢ñbVÊFñÊu˜&ˆGV7G2ó2ÊˆÊS†–¢&WGW&‡–¢ñbÊ˜Bó6ñÁ7FÊ6RáVÊFñÊu˜&ˆGV7G2¬∆ó7Bì†–¢7BÊW'&˜"Ç$ˆff∆ñÊR&ˆGV7G26˜V∆BÊ˜B&R&VB‚FÜWí&V÷ñ‚6fVBˆ‚FÜó2FWfñ6R‚"ê–¢&WGW&‡–¢ñbÊ˜BVÊFñÊu˜&ˆGV7G3†–¢7BÁ6W76ñˆÂ˜7FFU≤&ˆff∆ñÊUˆ6µ˜&ˆGV7EˆñG2%““µ––†–¢&ˆGV7EˆW'&˜'2“µ––¢66WFVE˜&ˆGV7EˆñG2“6WBÇê–¢&ˆGV7EˆñG5ˆ'ïˆ6∆ñVÁEˆñB“∞–¢7G"á&ˆGV7E≤&ˆff∆ñÊU˜&ˆGV7EˆñB%“ì¢ñÁBá&ˆGV7E≤'&ˆGV7EˆñB%“ê–¢f˜"&ˆGV7Bñ‚&ˆGV7G0–¢ñb&ˆGV7BÊvWBÇ&ˆff∆ñÊU˜&ˆGV7EˆñB"ê–¢––¢f˜"&ˆGV7Bñ‚VÊFñÊu˜&ˆGV7G3†–¢ñbÊ˜Bó6ñÁ7FÊ6Rá&ˆGV7B¬Fñ7Bì†–¢&ˆGV7EˆW'&˜'2ÊVÊBÇ$‚ˆff∆ñÊR&ˆGV7BÜ2‚ñÁf∆ñBf˜&÷B‚"ê–¢6ˆÁFñÁVP–¢6∆ñVÁE˜&ˆGV7EˆñB“&ˆGV7BÊvWBÇ&6∆ñVÁE˜&ˆGV7EˆñB"ê–¢ñbÊ˜Bó6ñÁ7FÊ6RÜ6∆ñVÁE˜&ˆGV7EˆñB¬7G"ì†–¢&ˆGV7EˆW'&˜'2ÊVÊBÇ$‚ˆff∆ñÊR&ˆGV7BÜ2‚ñÁf∆ñBîB‚"ê–¢6ˆÁFñÁVP–¢ñb6∆ñVÁE˜&ˆGV7EˆñBñ‚6µ˜&ˆGV7EˆñG3†–¢6ˆÁFñÁVP–¢ñb&ˆGV7BÊvWBÇ&˜vÊW%ˆV÷ñ¬"í“˜vÊW%ˆV÷ñ√†–¢&ˆGV7EˆW'&˜'2ÊVÊBÄ–¢$‚ˆff∆ñÊR&ˆGV7B&V∆ˆÊw2FÚFñffW&VÁB6ñvÊVB÷ñ‚66˜VÁB‚ –¢ê–¢6ˆÁFñÁVP–¢G'ì†–¢&ˆGV7Eˆ'W6ñÊW75ˆñB“ñÁBá&ˆGV7BÊvWBÇ&'W6ñÊW75ˆñB"¬”íê–¢WÜ6WBÖGóTW'&˜"¬f«VTW'&˜"ì†–¢&ˆGV7EˆW'&˜'2ÊVÊBÇ$‚ˆff∆ñÊR&ˆGV7BÜ2‚ñÁf∆ñB'W6ñÊW72îB‚"ê–¢6ˆÁFñÁVP–¢ñb&ˆGV7Eˆ'W6ñÊW75ˆñB“&ñC†–¢&ˆGV7EˆW'&˜'2ÊVÊBÇ$‚ˆff∆ñÊR&ˆGV7B&V∆ˆÊw2FÚFñffW&VÁB'W6ñÊW72‚"ê–¢6ˆÁFñÁVP–†–¢G'ì†–¢&ˆGV7EˆñB“˜W&FñˆÁ2ÊFEˆˆff∆ñÊU˜&ˆGV7BÄ–¢'W6ñÊW75ˆñC÷&ñB¿–¢&ˆGV7EˆÊ÷S◊&ˆGV7BÊvWBÇ'&ˆGV7EˆÊ÷R"í¿–¢'WññÊu˜&ñ6S◊&ˆGV7BÊvWBÇ&'WññÊu˜&ñ6R"í¿–¢6V∆∆ñÊu˜&ñ6S◊&ˆGV7BÊvWBÇ'6V∆∆ñÊu˜&ñ6R"í¿–¢7Fˆ6µ˜VÁFóGì◊&ˆGV7BÊvWBÇ'7Fˆ6µ˜VÁFóGí"í¿–¢˜vÊW%ˆV÷ñ√÷˜vÊW%ˆV÷ñ¬¿–¢ˆff∆ñÊU˜&ˆGV7EˆñC÷6∆ñVÁE˜&ˆGV7EˆñB¿–¢&V˜&FW%ˆ∆WfV√◊&ˆGV7BÊvWBÇ'&V˜&FW%ˆ∆WfV¬"¬R„í¿–¢ê–¢WÜ6WBÖW&÷ó76ñˆ‰W'&˜"¬f«VTW'&˜"í2W'&˜#†–¢&ˆGV7EˆW'&˜'2ÊVÊBá7G"ÜW'&˜"íê–¢6ˆÁFñÁVP–†–¢&ˆGV7EˆñG5ˆ'ïˆ6∆ñVÁEˆñE∂6∆ñVÁE˜&ˆGV7EˆñE““ñÁBá&ˆGV7EˆñBê–¢66WFVE˜&ˆGV7EˆñG2ÊFBÜ6∆ñVÁE˜&ˆGV7EˆñBê–†–¢ñb66WFVE˜&ˆGV7EˆñG3†–¢vWEˆ'W6ñÊW75˜&ˆGV7G2Ê6∆V"Çê–¢7BÁ6W76ñˆÂ˜7FFU≤&ˆff∆ñÊUˆ6µ˜&ˆGV7EˆñG2%““6˜'FVBÄ–¢6µ˜&ˆGV7EˆñG2¬66WFVE˜&ˆGV7EˆñG0–¢ê–¢7BÁ6W76ñˆÂ˜7FFU≤&ˆff∆ñÊU˜&ˆGV7E˜7ñÊ5ˆÊ˜Fñ6R%““∆V‚Ä–¢66WFVE˜&ˆGV7EˆñG0–¢ê–¢ñb&ˆGV7EˆW'&˜'3†–¢7BÁ6W76ñˆÂ˜7FFU≤&ˆff∆ñÊU˜&ˆGV7E˜7ñÊ5ˆW'&˜'2%““&ˆGV7EˆW'&˜'0–¢7BÁ&W'V‚Çê–†–¢ñb&ˆGV7EˆW'&˜'3†–¢7BÊW'&˜"Ç$ˆff∆ñÊR&ˆGV7G2ÊVVBGFVÁFñˆ„¢"≤""Ê¶ˆñ‚á&ˆGV7EˆW'&˜'2íê–†–¢VÊFñÊu˜6∆W2“vWFGG"á&W7V«B¬'VÊFñÊu˜6∆W2"¬ÊˆÊRê–¢ñbVÊFñÊu˜6∆W2ó2ÊˆÊS†–¢&WGW&‡–¢ñbÊ˜Bó6ñÁ7FÊ6RáVÊFñÊu˜6∆W2¬∆ó7Bì†–¢7BÊW'&˜"Ç$ˆff∆ñÊR6∆W26˜V∆BÊ˜B&R&VB‚FÜWí&V÷ñ‚6fVBˆ‚FÜó2FWfñ6R‚"ê–¢&WGW&‡–†–¢ñbÊ˜BVÊFñÊu˜6∆W3†–¢7BÁ6W76ñˆÂ˜7FFU≤&ˆff∆ñÊUˆ6µˆñG2%““µ––¢&WGW&‡–†–¢66WFVEˆñG2“6WBÇê–¢W'&˜'2“µ––¢f˜"6∆Rñ‚VÊFñÊu˜6∆W3†–¢ñbÊ˜Bó6ñÁ7FÊ6Rá6∆R¬Fñ7Bì†–¢W'&˜'2ÊVÊBÇ$‚ˆff∆ñÊR6∆RÜ2‚ñÁf∆ñBf˜&÷B‚"ê–¢6ˆÁFñÁVP–¢6∆ñVÁE˜6∆UˆñB“6∆RÊvWBÇ&6∆ñVÁE˜6∆UˆñB"ê–¢ñbÊ˜Bó6ñÁ7FÊ6RÜ6∆ñVÁE˜6∆UˆñB¬7G"ì†–¢W'&˜'2ÊVÊBÇ$‚ˆff∆ñÊR6∆RÜ2‚ñÁf∆ñBîB‚"ê–¢6ˆÁFñÁVP–¢ñb6∆ñVÁE˜6∆UˆñBñ‚6µˆñG3†–¢6ˆÁFñÁVP–¢ñb6∆RÊvWBÇ&˜vÊW%ˆV÷ñ¬"í“˜vÊW%ˆV÷ñ√†–¢W'&˜'2ÊVÊBÇ$‚ˆff∆ñÊR6∆R&V∆ˆÊw2FÚFñffW&VÁB6ñvÊVB÷ñ‚66˜VÁB‚"ê–¢6ˆÁFñÁVP–¢G'ì†–¢6∆Uˆ'W6ñÊW75ˆñB“ñÁBá6∆RÊvWBÇ&'W6ñÊW75ˆñB"¬”íê–¢WÜ6WBÖGóTW'&˜"¬f«VTW'&˜"ì†–¢W'&˜'2ÊVÊBÇ$‚ˆff∆ñÊR6∆RÜ2‚ñÁf∆ñB'W6ñÊW72îB‚"ê–¢6ˆÁFñÁVP–¢ñb6∆Uˆ'W6ñÊW75ˆñB“&ñC†–¢W'&˜'2ÊVÊBÇ$‚ˆff∆ñÊR6∆R&V∆ˆÊw2FÚFñffW&VÁB'W6ñÊW72‚"ê–¢6ˆÁFñÁVP–†–¢&uˆóFV◊2“6∆RÊvWBÇ&óFV◊2"ê–¢ñbÊ˜Bó6ñÁ7FÊ6Rá&uˆóFV◊2¬∆ó7Bí˜"Ê˜B&uˆóFV◊3†–¢W'&˜'2ÊVÊBÇ$‚ˆff∆ñÊR6∆RÜ2ÊÚ&ˆGV7G2ÊBv2Ê˜B7ñÊ6VB‚"ê–¢6ˆÁFñÁVP–†–¢6∆UˆóFV◊2“µ––¢÷ó76ñÊuˆˆff∆ñÊU˜&ˆGV7B“f«6P–¢G'ì†–¢f˜"óFV“ñ‚&uˆóFV◊3†–¢ñbÊ˜Bó6ñÁ7FÊ6RÜóFV“¬Fñ7Bì†–¢&ó6Rf«VTW'&˜ –¢ñb'&ˆGV7EˆñB"ñ‚óFV”†–¢&ˆGV7EˆñB“ñÁBÜóFV’≤'&ˆGV7EˆñB%“ê–¢V∆ñbó6ñÁ7FÊ6RÜóFV“ÊvWBÇ&6∆ñVÁE˜&ˆGV7EˆñB"í¬7G"ì†–¢&ˆGV7EˆñB“&ˆGV7EˆñG5ˆ'ïˆ6∆ñVÁEˆñBÊvWBÄ–¢óFV’≤&6∆ñVÁE˜&ˆGV7EˆñB%––¢ê–¢ñb&ˆGV7EˆñBó2ÊˆÊS†–¢÷ó76ñÊuˆˆff∆ñÊU˜&ˆGV7B“G'VP–¢&ó6Rf«VTW'&˜ –¢V«6S†–¢&ó6Rf«VTW'&˜ –¢VÁFóGí“f∆ˆBÜóFV’≤'VÁFóGí%“ê–¢VÊóE˜&ñ6R“f∆ˆBÜóFV’≤'VÊóE˜&ñ6R%“ê–¢ñb&ˆGV7EˆñB√“˜"VÁFóGí√“˜"VÊóE˜&ñ6R¬†–¢&ó6Rf«VTW'&˜ –¢6∆UˆóFV◊2ÊVÊBÄ–¢∞–¢'&ˆGV7EˆñB#¢&ˆGV7EˆñB¿–¢'VÁFóGí#¢VÁFóGí¿–¢'VÊóE˜&ñ6R#¢VÊóE˜&ñ6R¿–¢––¢ê–¢WÜ6WBÑ∂WîW'&˜"¬GóTW'&˜"¬f«VTW'&˜"ì†–¢ñb÷ó76ñÊuˆˆff∆ñÊU˜&ˆGV7C†–¢W'&˜'2ÊVÊBÄ–¢$‚ˆff∆ñÊR6∆RW6W2ÊWr&ˆGV7BFÜBÜ2Ê˝ı€{hëÈÏ∂ªßq´^u\‹ù»ãBàCBàYŸW€Xô[»H‹YŸW€ò[YNàXô[õ‹àXô[YŸW€ò[YH[àYŸ\Àö][\ 
+_CBàYŸHH›úòY[ BàìQSïHãBà\›
+YŸW€Xô[ KBàõ‹õX]Ÿù[òœ[[XôHYŸW€ò[YNàYŸW€Xô[÷‹YŸW€ò[YWKBàŸ^OHòöX\⁄\òW‹YŸHãBàö[ôHú]Y\ûK\\ò[\»ãBàXô[›ö\⁄Xö[]OHò€€\ŸYãBà
+CBà›ô]öY\ä
+CBà›òÿ\[€ä
+ú⁄YXò\óŸõ€›\óÃHã[ô JCBà›òÿ\[€ä
+ú⁄YXò\óŸõ€›\óÃàã[ô JCBà›ô›€õÿYÿù]€äBàë›€õÿY^H]HòX⁄›\ãBà]O[[XôNà‹\ò][€úÀôŸ]€›€ô\óÿòX⁄›\
+›€ô\óŸ[XZ[
+KBàö[W€ò[YOYàòöX\⁄\òKXòX⁄›\^Ÿ]KùŸ^J
+Kö\€Ÿõ‹õX]
+
+_Köú€€àãBàZ[YOHò\Xÿ][€ã⁄ú€€àãBà\ŸWÿ€€ùZ[ô\ó›⁄YUùYKBà
+CBà›õ[ö◊ÿù]€äBàí[ú›[öX\⁄\òH\àYà[ô»OHô[àà[ŸHîÿZ⁄[ö\⁄HõŸ‹ò[]HXHöX\⁄\òHãBàããÿ\‹›]XÀ€X[òYŸ\ãZ[ú›[⁄[ô^ö[ãBà⁄YHú›ô]⁄ãBà
+CBà›òÿ\[€äBàì€àT€ôK‹[àH[ú›[YŸH[àÿYò\öH[ô\ŸH⁄\ôH8°§àY»€YHÿ‹ôY[ãàÉBàYà[ô»OHô[àÉBà[ŸHí›Ÿ[ûYHT€ôKù[ô›XHZ›\ò\ÿHÿH›\ÿZ⁄[ö\⁄Hÿ]ZÿHÿYò\öH⁄\⁄HX⁄Y›YH⁄\ôH8°§àY»€YHÿ‹ôY[ãàÉBà
+CBà›òù]€äî⁄Y€à›]ã€óÿ€X⁄œ\›õŸ€›]\ŸWÿ€€ùZ[ô\ó›⁄YUùYJCBÉBöYàõ›ö^à[ôYŸHOHêù\⁄[ô\‹Ÿ\»éÉBà›ùÿ\õö[ô 
+ùÿ\õó€õ◊ÿö^àã[ô JCBà›ú›‹
+
+CBÉBÉBà»KKKKKKKKKHXY\à[\àKKKKKKKKKCBôYàYŸW⁄XY\ä]K›Xù]JNÉBàÃKÃàH›ò€€[[ú ÕWJCBà⁄]ÃNÉBà›ù]J]JCBà›òÿ\[€ä›Xù]JCBà⁄]ÃéÉBà›ù‹ö]JàäCBà›ù‹ö]JàääûŸ]KùŸ^J
+Kú›ôù[YJ	…Y	Xà	VI _JäàäCBà›ô]öY\ä
+CBÉBÉBà»OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOCBà»Kà’ëTïíQU√Bà»OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOCBöYàYŸHOHì›ô\ùöY]»éÉBàYŸW⁄XY\ä
+õ›ô\ùöY]◊›]Hã[ô K
+õ›ô\ùöY]◊‹›Xàã[ôÀö^èXö^ñ»òù\⁄[ô\‹◊€ò[YHóJJCBà›ô\ùöY]»HŸ]ÿù\⁄[ô\‹◊€›ô\ùöY]◊Ÿ]JBàö^ñ»òù\⁄[ô\‹◊⁄YóK›€ô\óŸ[XZ[]KùŸ^J
+CBà
+CBàôXŸ[ù‹ÿ[\»H›ô\ùöY]÷»úôXŸ[ù‹ÿ[\»óCBàõŸX›»H›ô\ùöY]÷»úõŸX›»óCBà›◊‹›ÿ⁄»H‹õ‹à[àõŸX›»Yà»ú›ÿ⁄◊‹]X[ù]HóHH»úô[‹ô\ó€]ô[óWCBàKãÀH›ò€€[[ú 
+CBàKõY]öX 
+ùŸ^\◊‹ÿ[\»ã[ô K[€ô^J›ô\ùöY]÷»ùŸ^\◊‹ÿ[\»óJJCBàãõY]öX 
+ùŸ^\◊Ÿ^[úŸ\»ã[ô K[€ô^J›ô\ùöY]÷»ùŸ^\◊Ÿ^[úŸ\»óJJCBàÀõY]öX 
+úõŸX›◊ÿ€›[ùã[ô K[äõŸX› JCBàõY]öX 
+õ›◊‹›ÿ⁄◊⁄][\»ã[ô K[ä›◊‹›ÿ⁄ JCBà›ù‹ö]JàäCBàYùöY⁄H›ò€€[[ú ÃKçWKÿ\Hõ\ôŸHäCBà⁄]YùÉBà›õX\öŸ›€äàà»»»›
+	‹ôXŸ[ù‹ÿ[\…À[ô _HäCBàYàôXŸ[ù‹ÿ[\ŒÉBàó‹ôXŸ[ùHë]Qúò[YJôXŸ[ù‹ÿ[\ V÷√Bàúÿ[WŸ^HãúõŸX›€ò[YHãú]X[ù]Hãù[ö]‹öXŸHãù›[ãú^[Y[ù€Y]ŸÉBàWKúô[ò[YJBà€€[[úœ^√Bàúÿ[WŸ^Héàë]HàYà[ô»OHô[àà[ŸHï\ôZHãBàúõŸX›€ò[YHéàîõŸX›àYà[ô»OHô[àà[ŸHêöYXHãBàú]X[ù]Héàî]HàYà[ô»OHô[àà[ŸHíYYHãBàù[ö]‹öXŸHéàï[ö]öXŸHàYà[ô»OHô[àà[ŸHêôZHãBàù›[éàï›[
+‘⁄
+HàYà[ô»OHô[àà[ŸHíù[[H
+‘⁄
+HãBàú^[Y[ù€Y]ŸéàîZYöXHàYà[ô»OHô[àà[ŸHìX[\»ÉBàCBà
+CBà›ô]Yúò[YJó‹ôXŸ[ù\ŸWÿ€€ùZ[ô\ó›⁄YUùYKYW⁄[ô^UùYJCBà[ŸNÉBà›ö[ôõ 
+õõ◊‹ÿ[\◊ﬁY]ã[ô JCBà⁄]öY⁄ÉBà›õX\öŸ›€äàà»»»›
+	‹›ÿ⁄◊›◊ÿ⁄X⁄…À[ô _HäCBàYà›◊‹›ÿ⁄ŒÉBàõ‹à[à›◊‹›ÿ⁄÷ŒçóNÉBàYà[ô»OHô[àéÉBà›ùÿ\õö[ô àääû‹…‹õŸX›€ò[YI◊_Jäà8†%‹…‹›ÿ⁄◊‹]X[ù]I◊NôﬂHX⁄‹À⁄][\»Yù
+[\ùô[›»‹…‹ô[‹ô\ó€]ô[	◊NôﬂJHäCBà[ŸNÉBà›ùÿ\õö[ô àääû‹…‹õŸX›€ò[YI◊_Jäà8†%ö[YXòZ⁄HZ⁄]K›ö\[ôH‹…‹›ÿ⁄◊‹]X[ù]I◊NôﬂH
+ZY\öH⁄[öHXH‹…‹ô[‹ô\ó€]ô[	◊NôﬂJHäCBà[ŸNÉBà›ú›XÿŸ\‹ 
+ò[ÿÿ]Y⁄›\ã[ô JCBÉBà»OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOCBà»ãàVHïT“SëT‘—T√Bà»OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOCBô[YàYŸHOHêù\⁄[ô\‹Ÿ\»éÉBàYŸW⁄XY\ä
+òö^ó›]Hã[ô K
+òö^ó‹›Xàã[ô JCBàYùöY⁄H›ò€€[[ú ÃKåMKWKÿ\Hõ\ôŸHäCBà⁄]YùÉBà›õX\öŸ›€äàà»»»›
+	ﬁ[›\óÿù\⁄[ô\‹Ÿ\…À[ô _HäCBàYàù\⁄[ô\‹Ÿ\ŒÉBà›òÿ\[€äBàì‹[àHù\⁄[ô\‹»»X[òYŸH]»õŸX›À›ÿ⁄À[ôÿ[\ÀààYà[ô»OHô[àÉBà[ŸHëù[ô›XHöX\⁄\òH[H›YXö]HöYXK›€»òHX]^õ»XZŸKàÉBà
+CBàõ‹àù\⁄[ô\‹»[àù\⁄[ô\‹Ÿ\ŒÉBà⁄]›ò€€ùZ[ô\äõ‹ô\èUùYJNÉBàù\⁄[ô\‹◊ÿ€€X›[€óÿ€€H›ò€€[[ú ÃÀWJCBà⁄]ù\⁄[ô\‹◊ÿ€€ÉBà›õX\öŸ›€äàääûÿù\⁄[ô\‹÷…ÿù\⁄[ô\‹◊€ò[YI◊_JäàäCBà›òÿ\[€äù\⁄[ô\‹÷»òù\⁄[ô\‹◊›\HóJCBà⁄]X›[€óÿ€€ÉBàYà›òù]€äBàì‹[ààYà[ô»OHô[àà[ŸHëù[ô›XHãBàŸ^OYàõ‹[óÿù\⁄[ô\‹◊ﬁÿù\⁄[ô\‹÷…ÿù\⁄[ô\‹◊⁄Y	◊_HãBà\OHúö[X\ûHãBà\ŸWÿ€€ùZ[ô\ó›⁄YUùYKBà
+NÉBà›úŸ\‹⁄[€ó‹›]KòX›]ôWÿù\⁄[ô\‹»Hù\⁄[ô\‹÷»òù\⁄[ô\‹◊€ò[YHóCBà›úŸ\‹⁄[€ó‹›]KòöX\⁄\òW‹YŸHHîõŸX›»ÉBà›úô\ù[ä
+CBà[ŸNÉBà›ö[ôõ 
+õõ◊ÿö^óﬁY]ã[ô JCBà⁄]öY⁄ÉBà›õX\öŸ›€äàà»»»›
+	ÿYÿWÿö^âÀ[ô _HäCBà⁄]›ôõ‹õJòYÿù\⁄[ô\‹»ã€X\ó€€ó‹›XõZ]UùYJNÉBàò[YHH›ù^⁄[ú]
+
+òö^ó€ò[YW€õã[ô KXŸZ€\èHôKôÀàX[XHöô\öI‹»⁄‹äCBà⁄[ôH›úŸ[X›õﬁ
+Bà
+òö^óÿÿ]€õã[ô KBà»ë‹õÿŸ\ûHãí\ôÿ\ôHãë[X›öXÿ[ãêŸ\ôX[ãîô]Z[⁄‹ãì›\àóCBà
+CBà›XõZ]YH›ôõ‹õW‹›XõZ]ÿù]€ä
+òYÿö^óÿùàã[ô K\OHúö[X\ûHã\ŸWÿ€€ùZ[ô\ó›⁄YUùYJCBàYà›XõZ]YÉBàYàõ›ò[YKú›ö\
+
+NÉBà›ô\úõ‹äîX\ŸH[ù\àHù\⁄[ô\‹»ò[YKààYà[ô»OHô[àà[ŸHïYòY[HŸZÿHö[òHHöX\⁄\òKàäCBà[ŸNÉBàô]◊⁄YH‹\ò][€úÀúôY⁄\›\óÿù\⁄[ô\‹ Bàù\⁄[ô\‹◊€ò[YO[ò[YKú›ö\
+
+KBàù\⁄[ô\‹◊›\OZ⁄[ôBà›€ô\óŸ[XZ[[›€ô\óŸ[XZ[Bà
+CBàŸ]ÿ[ÿù\⁄[ô\‹Ÿ\Àò€X\ä
+CBà›úŸ\‹⁄[€ó‹›]KòX›]ôWÿù\⁄[ô\‹»Hò[YKú›ö\
+
+CBà›ú›XÿŸ\‹ àû€ò[YKú›ö\
+
+_H\»ôY[àYY
+Qà€ô]◊⁄YJKààYà[ô»OHô[àà[ŸHàû€ò[YKú›ö\
+
+_H[Y[€ôŸ^ùÿH
+Qà€ô]◊⁄YJKàäCBà›úô\ù[ä
+CBà›òÿ\[€ä
+òö^óÿÿ\[€àã[ô JCBÉBà»OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOCBà»Ààì—P’»	à’–“√Bà»OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOCBô[YàYŸHOHîõŸX›»éÉBàYŸW⁄XY\ä
+úõŸ›]Hã[ô K
+úõŸ‹›Xàã[ôÀö^èXö^ñ»òù\⁄[ô\‹◊€ò[YHóJJCBàõŸX›»HŸ]ÿù\⁄[ô\‹◊‹õŸX› ö^ñ»òù\⁄[ô\‹◊⁄YóK›€ô\óŸ[XZ[
+CBàXåKXåãXå»H›ùXú ›
+ùXó‹õŸ€\›ã[ô K
+ùXóÿY‹õŸã[ô K
+ùXóÿ›\›€Wÿ]àã[ô WJCBà⁄]XåNÉBàYàõŸX›ŒÉBààHë]Qúò[YJõŸX› V÷√BàúõŸX›⁄YãBàúõŸX›€ò[YHãBàòù^Z[ô◊‹öXŸHãBàúŸ[[ô◊‹öXŸHãBàú›ÿ⁄◊‹]X[ù]HãBàúô[‹ô\ó€]ô[ãBàWKúô[ò[YJ€€[[úœ^√BàúõŸX›⁄YéàíQãBàúõŸX›€ò[YHéàîõŸX›àYà[ô»OHô[àà[ŸHêöYXHãBàòù^Z[ô◊‹öXŸHéàêù^Z[ô»öXŸH
+‘⁄
+HàYà[ô»OHô[àà[ŸHêôZHXH›[ù[ùXH
+‘⁄
+HãBàúŸ[[ô◊‹öXŸHéàîŸ[[ô»öXŸH
+‘⁄
+HàYà[ô»OHô[àà[ŸHêôZHXH›]^òH
+‘⁄
+HãBàú›ÿ⁄◊‹]X[ù]Héàí[à›ÿ⁄»
+X⁄‹À⁄][\ HàYà[ô»OHô[àà[ŸHî›€»
+Z⁄]K›ö\[ôJHãBàúô[‹ô\ó€]ô[éàê[\ùô[›»àYà[ô»OHô[àà[ŸHïZY\öH⁄[öHXHÉBàJCBà›ô]Yúò[YJã\ŸWÿ€€ùZ[ô\ó›⁄YUùYKYW⁄[ô^UùYJCBà[ŸNÉBà›ö[ôõ 
+õõ◊‹õŸ◊ﬁY]ã[ô JCBà⁄]XåéÉBà⁄]›ôõ‹õJòY‹õŸX›ã€X\ó€€ó‹›XõZ]UùYJNÉBàò[YHH›ù^⁄[ú]
+Bà
+úõŸ€ò[YW€õã[ô KBàXŸZ€\è]
+úõŸ€ò[YW‹XŸZ€\àã[ô CBà
+CBà›òÿ\[€ä
+úõŸ‹X⁄◊⁄[ã[ô JCBà€€K€€àH›ò€€[[ú äCBà]HH€€Kõù[Xô\ó⁄[ú]
+
+õ‹[ö[ô◊‹›ÿ⁄»ã[ô KZ[ó›ò[YOLå›\LKåò[YOLLå
+CBàô[‹ô\àH€€ãõù[Xô\ó⁄[ú]
+
+õ›◊‹›ÿ⁄◊ÿ]ã[ô KZ[ó›ò[YOLå›\LKåò[YOMKå
+CBà€€À€€H›ò€€[[ú äCBàù^HH€€Àõù[Xô\ó⁄[ú]
+
+òù^Z[ô◊‹öXŸHã[ô KZ[ó›ò[YOLå›\LKå
+CBàŸ[H€€õù[Xô\ó⁄[ú]
+
+úŸ[[ô◊‹öXŸHã[ô KZ[ó›ò[YOLå›\LKå
+CBà^òWŸöY[»H›úŸ\‹⁄[€ó‹›]Kò›\›€Wÿ]öXù]\ÀôŸ]
+›äö^ñ»òù\⁄[ô\‹◊⁄YóJK◊JCBà^ò\»HﬂCBàYà^òWŸöY[ŒÉBà›õX\öŸ›€äääêù\⁄[ô\‹À\‹X⁄YöX»]Z[ äààYà[ô»OHô[àà[ŸHääìXY[^õ»XX[[HXHöX\⁄\òJäàäCBà€€»H›ò€€[[ú äCBàõ‹àK]à[à[ù[Y\ò]J^òWŸöY[ NÉBàò[H€€÷⁄H	HóKù^⁄[ú]
+]äCBàYàò[ú›ö\
+
+NÉBà^ò\÷ÿ]óHHò[ú›ö\
+
+CBàÿ]ôHH›ôõ‹õW‹›XõZ]ÿù]€ä
+úÿ]ôW‹õŸÿùàã[ô K\OHúö[X\ûHã\ŸWÿ€€ùZ[ô\ó›⁄YUùYJCBàYàÿ]ôNÉBàYàõ›ò[YKú›ö\
+
+NÉBà›ô\úõ‹äîX\ŸH[ù\àHõŸX›ò[YKààYà[ô»OHô[àà[ŸHïYòY[HŸZÿHö[òHHöYXKàäCBà[ŸNÉBàYàŸ[ù^NÉBà›ùÿ\õö[ô ìõ›NàŸ[[ô»öXŸH\»›Ÿ\à[àù^Z[ô»öXŸKààYà[ô»OHô[àà[ŸHê[ôÿ[^õŒàôZHXH›]^òHöHôŸ€»›[Z€»ôZHXH›[ù[ùXKàäCBà‹\ò][€úÀòY‹õŸX››⁄]ÿ›\›€WŸöY[ Bàù\⁄[ô\‹◊⁄YXö^ñ»òù\⁄[ô\‹◊⁄YóKBàõŸX›€ò[YO[ò[YKú›ö\
+
+KBàù^Z[ô◊‹öXŸOXù^KBàŸ[[ô◊‹öXŸO\Ÿ[Bà›ÿ⁄◊‹]X[ù]O\]KBà›€ô\óŸ[XZ[[›€ô\óŸ[XZ[Bàô[‹ô\ó€]ô[\ô[‹ô\ãBà›\›€WŸöY[œY^ò\»Yà^ò\»[ŸHõ€ôCBà
+CBàŸ]ÿù\⁄[ô\‹◊‹õŸX›Àò€X\ä
+CBà›ú›XÿŸ\‹ àâﬁ€ò[YKú›ö\
+
+_I»ÿ]ôY»]Xò\ŸKààYà[ô»OHô[àà[ŸHàâﬁ€ò[YKú›ö\
+
+_I»[YZYòY]ÿKàäCBà›úô\ù[ä
+CBà⁄]XåŒÉBà›õX\öŸ›€äà»»»⁄]ôH\»ù\⁄[ô\‹»]»›€àõŸX›öY[»àYà[ô»OHô[àà[ŸHà»»»ŸZÿH⁄YòHXX[[HòHöYXHäCBà›òÿ\[€äëõ‹à^[\Nàúò[ô⁄^ôKÿ]YŸK‹òZ[àò\öY]K€€›\à‹à[Ÿ[ààYà[ô»OHô[àà[ŸHí›ÿHYò[õŒàÿ[\[öKZ›XùÿKò[ô⁄H]HZ[òKàäCBà›\úô[ùH›úŸ\‹⁄[€ó‹›]Kò›\›€Wÿ]öXù]\ÀôŸ]
+›äö^ñ»òù\⁄[ô\‹◊⁄YóJK◊JCBàYà›\úô[ùÉBà›ù‹ö]J
+ê›\úô[ù]öXù]\Œà
+äààYà[ô»OHô[àà[ŸHî⁄YòHòHÿ\ÿNà
+äàäH
+»ããöõ⁄[ä›\úô[ù
+H
+»ääàäCBà[ŸNÉBà›ö[ôõ ìõ»›\›€H]öXù]\»YYY]õ‹à\»⁄‹ààYà[ô»OHô[àà[ŸHíZ›[òH⁄YòHXX[[Hö[^õ€€ôŸ^ùÿHòYÀàäCBà⁄]›ôõ‹õJòYÿ]öXù]Hã€X\ó€€ó‹›XõZ]UùYJNÉBà]àH›ù^⁄[ú]
+ìô]»]öXù]HàYà[ô»OHô[àà[ŸHî⁄YòH\XHãXŸZ€\èHôKôÀàúò[ôäCBàYH›ôõ‹õW‹›XõZ]ÿù]€äªÔ"»Y]öXù]HàYà[ô»OHô[àà[ŸHªÔ"»€ôŸ^òH⁄YòHã\OHúö[X\ûHäCBàYàYÉBàYàõ›]ãú›ö\
+
+NÉBà›ô\úõ‹äë[ù\à[à]öXù]Hò[YKààYà[ô»OHô[àà[ŸHïŸZÿHö[òHH⁄YòKàäCBà[Yà]ãú›ö\
+
+Kõ›Ÿ\ä
+H[àﬁõ›Ÿ\ä
+Hõ‹à[à›\úô[ùNÉBà›ùÿ\õö[ô ï]]öXù]H[ôXYH^\›ÀààYà[ô»OHô[àà[ŸHî⁄YòH^[»^X\öH\ÀàäCBà[ŸNÉBà›úŸ\‹⁄[€ó‹›]Kò›\›€Wÿ]öXù]\÷‹›äö^ñ»òù\⁄[ô\‹◊⁄YóJWHH›\úô[ù
+»ÿ]ãú›ö\
+
+WCBà›ú›XÿŸ\‹ àâﬁÿ]ãú›ö\
+
+_I»⁄[õ›»\X\à⁄[àY[ô»õŸX›ÀààYà[ô»OHô[àà[ŸHàâﬁÿ]ãú›ö\
+
+_I»][€ôZÿ[òHÿ\ÿHZ⁄[€ôŸ^òHöYXKàäCBà›úô\ù[ä
+CBÉBà»OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOCBà»àëP”‘ëH–SCBà»OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOCBô[YàYŸHOHîÿ[\»éÉBàYŸW⁄XY\ä
+úÿ[\◊›]Hã[ô K
+úÿ[\◊‹›Xàã[ô JCBà›ö[ôõ BààîôX€‹ô[ô»ÿ[\»õ‹à
+äûÿö^ñ…ÿù\⁄[ô\‹◊€ò[YI◊_Jäãà⁄€‹ŸH[õ›\àù\⁄[ô\‹»[àH⁄YXò\à»›⁄]⁄]»õŸX›»[ôÿ[\ÀààYà[ô»OHô[àÉBà[ŸHàï[ò\ôZ€ŸHX]^õ»XH
+äûÿö^ñ…ÿù\⁄[ô\‹◊€ò[YI◊_Jäãà⁄Y›XHöX\⁄\òHûZ[ô⁄[ôH[Xô[öH›XòY[\⁄HöYXHòHX]^õ»XZŸKàÉBà
+CBàõŸX›»HŸ]ÿù\⁄[ô\‹◊‹õŸX› ö^ñ»òù\⁄[ô\‹◊⁄YóK›€ô\óŸ[XZ[
+CBà›òÿ\[€äBàìŸôõ[ôHÿ[\»ÿ]ôH€à\»]öXŸKà‹[à\»YŸH⁄[H€õ[ôH»ŸY\]»ÉBàúõŸX›\›\»]Kà‹[àŸôõ[ôH⁄X⁄€›]€òŸH⁄[H€õ[ôH»ô\\ôHÉBàùHYŸHõ‹àH€€õôX›[€àõ‹àÉBàYà[ô»OHô[àÉBà[ŸHìX]^õ»XHöôHXH][ô[»ZYòY]ÿH›Ÿ[ûYH⁄YòXHZ⁄Kàù[ô›XHZ›\ò\ÿH]HÉBàùZ⁄]ÿH][ô[€öH›\ÿ\⁄\⁄HöYXKàù[ô›XHX]^õ»XHöôHXH][ô[»X\òH[⁄òHÉBàùZ⁄]ÿH][ô[€öH[H›X[ôXHZ›\ò\ÿH[ù[ô]HZ⁄Zÿ]ZÿKàÉBà
+CBà›õ[ö◊ÿù]€äBàì‹[àŸôõ[ôH⁄X⁄€›]àYà[ô»OHô[àà[ŸHëù[ô›XHX]^õ»XHöôHXH][ô[»ãBàããÿ\‹›]XÀ€Ÿôõ[ôK⁄[ô^ö[ãBà⁄YHú›ô]⁄ãBà
+CBàﬁ[ò◊€Ÿôõ[ôW‹ÿ[\ ö^ãõŸX›À[ô CBàYùöY⁄H›ò€€[[ú ÃKKåMWKÿ\Hõ\ôŸHäCBà⁄]YùÉBà›õX\öŸ›€äàà»»»›
+	€ô]◊‹ÿ[WŸ[ùûIÀ[ô _HäCBàYàõ›õŸX›ŒÉBà›ö[ôõ êYõŸX›»[ô\à
+äº'‰ÈàõŸX›»	à›ÿ⁄ äàôYõ‹ôHôX€‹ô[ô»ÿ[\ÀààYà[ô»OHô[àà[ŸHì€ôŸ^òHöYXH⁄[öHXH
+äº'‰ÈàöYXHòH›€ äà›ÿ[ûòKàäCBà[ŸNÉBàõŸX›€X\H‹»úõŸX›€ò[YHóNàõ‹à[àõŸX›ﬂCBà⁄‹Ÿ[ó€ò[YHH›úŸ[X›õﬁ
+
+ù⁄]ŸYﬁ[›W‹Ÿ[ã[ô K\›
+õŸX›€X\öŸ^\ 
+JJCBà⁄‹Ÿ[ó‹õŸX›HõŸX›€X\ÿ⁄‹Ÿ[ó€ò[YWCBàYà[ô»OHô[àéÉBà›òÿ\[€äBààê]òZ[XõNà
+äûÿ⁄‹Ÿ[ó‹õŸX›…‹›ÿ⁄◊‹]X[ù]I◊NôﬂHX⁄‹À⁄][\ äà8†(àÉBààî›[ô\ôöXŸNà
+äû€[€ô^J⁄‹Ÿ[ó‹õŸX›…‹Ÿ[[ô◊‹öXŸI◊J_Jäà\àX⁄À⁄][HÉBà
+CBà[ŸNÉBà›òÿ\[€äBààñö[^õ‹Œà
+äûÿ⁄‹Ÿ[ó‹õŸX›…‹›ÿ⁄◊‹]X[ù]I◊NôﬂHZ⁄]K›ö\[ôJäà8†(àÉBààêôZHXHÿ]ÿZYNà
+äû€[€ô^J⁄‹Ÿ[ó‹õŸX›…‹Ÿ[[ô◊‹öXŸI◊J_Jäà›ÿHZ⁄]K⁄⁄\[ôHÉBà
+CBà⁄]›ôõ‹õJúôX€‹ô‹ÿ[WŸõ‹õHã€X\ó€€ó‹›XõZ]UùYJNÉBà]HH›õù[Xô\ó⁄[ú]
+
+ú]W‹€€ã[ô KZ[ó›ò[YOLKåò[YOLKå›\LKå
+CBà[ö]‹öXŸHH›õù[Xô\ó⁄[ú]
+Bà
+ù[ö]‹öXŸW€õã[ô KBàZ[ó›ò[YOLåBàò[YOYõÿ]
+⁄‹Ÿ[ó‹õŸX›»úŸ[[ô◊‹öXŸHóJKBà›\LKåBà
+CBà^[Y[ù€‹[€ú»H»êÿ\⁄ãìKT\ÿHãïö\ÿH»ÿ\ôãêò[ö»ò[úŸô\àóCBà^[Y[ù€Y]ŸH›úŸ[X›õﬁ
+Ÿ]›^
+ú^[Y[ù€Y]Ÿã[ôœ[[ô K^[Y[ù€‹[€ú CBà^[Y[ù‹ôYô\ô[òŸHH›ù^⁄[ú]
+BàŸ]›^
+ú^[Y[ù‹ôYàã[ôœ[[ô KBàXŸZ€\èHôKôÀãQ“÷VåLà
+ô\]Z\ôYõ‹àKT\ÿK–ÿ\ô
+HÉBà
+CBà›[H]H
+à[ö]‹öXŸCBàYà[ô»OHô[àéÉBà›ö[ôõ àîÿ[H›[à
+äû€[€ô^J›[
+_JäàZYöXNà
+äû‹^[Y[ù€Y]ŸJäàäCBà[ŸNÉBà›ö[ôõ àíù[[HXHX]^õŒà
+äû€[€ô^J›[
+_JäàX[\Œà
+äû‹^[Y[ù€Y]ŸJäàäCBà€X[ó‹ôYàH^[Y[ù‹ôYô\ô[òŸKú›ö\
+
+Kù\\ä
+HYà^[Y[ù‹ôYô\ô[òŸH[ŸHàÉBà›XõZ]H›ôõ‹õW‹›XõZ]ÿù]€ä
+ò€€ôö\õW‹ÿ[Wÿùàã[ô K\OHúö[X\ûHã\ŸWÿ€€ùZ[ô\ó›⁄YUùYJCBàYà›XõZ]ÉBàYà]Hà⁄‹Ÿ[ó‹õŸX›»ú›ÿ⁄◊‹]X[ù]HóNÉBà›ô\úõ‹äàí[ú›YôöX⁄Y[ù›ÿ⁄Àà€õHÿ⁄‹Ÿ[ó‹õŸX›…‹›ÿ⁄◊‹]X[ù]I◊NôﬂHX⁄‹À⁄][\»]òZ[XõKààYà[ô»OHô[àà[ŸHàî›€»Z]‹⁄Kàö[YXòZ⁄HZ⁄]K›ö\[ôHÿ⁄‹Ÿ[ó‹õŸX›…‹›ÿ⁄◊‹]X[ù]I◊NôﬂHZŸYKàäCBà[Yà^[Y[ù€Y]Ÿ[à»ìKT\ÿHãïö\ÿH»ÿ\ôãêò[ö»ò[úŸô\àóH[ôõ›€X[ó‹ôYéÉBà›ô\úõ‹äàîX\ŸHõ›öYHHò[úÿX›[€àôYô\ô[òŸH€ŸHõ‹à‹^[Y[ù€Y]ŸKààYà[ô»OHô[àà[ŸHàïYòY[HŸZÿHò[Xò\öHXH]X[X[H›ÿH‹^[Y[ù€Y]ŸKàäCBà[Yà€X[ó‹ôYà[ô\◊Ÿ\Xÿ]W‹ôYô\ô[òŸJ€X[ó‹ôYã›€ô\óŸ[XZ[
+NÉBà›ùÿ\õö[ô àë\Xÿ]H^[Y[ùôYô\ô[òŸH	ﬁÿ€X[ó‹ôYüI»[ôXYH^\›ÀààYà[ô»OHô[àà[ŸHàìò[Xò\öHXH]X[X[H	ﬁÿ€X[ó‹ôYüI»^X\öH[Y][ZZÿKàäCBà[ŸNÉBàÿ[W⁄][\»Hﬁ√BàúõŸX›⁄Yéà⁄‹Ÿ[ó‹õŸX›»úõŸX›⁄YóKBàú]X[ù]Héà]KBàù[ö]‹öXŸHéà[ö]‹öXŸCBàWCBàÿ[W⁄YH‹\ò][€úÀúôX€‹ô‹ÿ[W‹ŸX›\ôJBàù\⁄[ô\‹◊⁄YXö^ñ»òù\⁄[ô\‹◊⁄YóKBàÿ[W⁄][\◊€\›\ÿ[W⁄][\ÀBà›€ô\óŸ[XZ[[›€ô\óŸ[XZ[Bà^[Y[ù€Y]Ÿ\^[Y[ù€Y]ŸBà^[Y[ù‹ôYô\ô[òŸOX€X[ó‹ôYà‹àõ€ôKBà[ôœ[[ô√Bà
+CBàYàÿ[W⁄YÉBàŸ]ÿù\⁄[ô\‹◊‹õŸX›Àò€X\ä
+CBà›ú›XÿŸ\‹ àîÿ[Hﬁ‹ÿ[W⁄YHôX€‹ôY›XÿŸ\‹Ÿù[HH›[à€[€ô^J›[
+_H
+‹^[Y[ù€Y]ŸJHàYà[ô»OHô[àà[ŸHàìX]^õ»ﬁ‹ÿ[W⁄YHX[Y\ôZ€Ÿ]ÿHHù[[Nà€[€ô^J›[
+_H
+‹^[Y[ù€Y]ŸJHäCBà›úô\ù[ä
+CBà[ŸNÉBà›ô\úõ‹äê€›[õ›ôX€‹ôÿ[KàX\ŸHô\öYûH›ÿ⁄»]ô[ÀààYà[ô»OHô[àà[ŸHí[Y\⁄[ôZÿ[òH›\ôZ€ŸHX]^õÀàZ⁄Z⁄\⁄H›€»\ÀàäCBà⁄]öY⁄ÉBà›õX\öŸ›€äàà»»»›
+	‹ôXŸ[ù‹ÿ[\…À[ô _HäCBàÿ[\»HŸ]ÿù\⁄[ô\‹◊‹ÿ[\ ö^ñ»òù\⁄[ô\‹◊⁄YóK›€ô\óŸ[XZ[
+CBàYàÿ[\ŒÉBàó‹ÿ[\»Hë]Qúò[YJÿ[\ V÷√Bàúÿ[WŸ^HãúõŸX›€ò[YHãú]X[ù]Hãù[ö]‹öXŸHãù›[ãú^[Y[ù€Y]Ÿãú^[Y[ù‹ôYô\ô[òŸHÉBàWKúô[ò[YJBà€€[[úœ^√Bàúÿ[WŸ^Héàë]HàYà[ô»OHô[àà[ŸHï\ôZHãBàúõŸX›€ò[YHéàîõŸX›àYà[ô»OHô[àà[ŸHêöYXHãBàú]X[ù]Héàî]HàYà[ô»OHô[àà[ŸHíYYHãBàù[ö]‹öXŸHéàï[ö]öXŸHàYà[ô»OHô[àà[ŸHêôZHãBàù›[éàï›[
+‘⁄
+HàYà[ô»OHô[àà[ŸHíù[[H
+‘⁄
+HãBàú^[Y[ù€Y]Ÿéàî^[Y[ùàYà[ô»OHô[àà[ŸHìX[\»ãBàú^[Y[ù‹ôYô\ô[òŸHéàîôYô\ô[òŸH»€ŸHàYà[ô»OHô[àà[ŸHí›[XùZ›[XùHÉBàCBà
+CBà›ô]Yúò[YJó‹ÿ[\À\ŸWÿ€€ùZ[ô\ó›⁄YUùYKYW⁄[ô^UùYJCBà[ŸNÉBà›ö[ôõ ñ[›\àôX€‹ôYÿ[\»⁄[\X\à\ôKààYà[ô»OHô[àà[ŸHìX]^õ»XZ€»X[^[‹ôZ€Ÿ]ÿHX][€ôZÿ[òH\KàäCBÉBà»OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOCBà»KàVSî—T√Bà»OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOCBô[YàYŸHOHë^[úŸ\»éÉBàYŸW⁄XY\ä
+ô^›]Hã[ô K
+ô^‹›Xàã[ô JCBàYùöY⁄H›ò€€[[ú ÃKKåMWKÿ\Hõ\ôŸHäCBà⁄]YùÉBà›õX\öŸ›€äàà»»»›
+	ÿYÿ[óŸ^	À[ô _HäCBà⁄]›ôõ‹õJòYŸ^[úŸHã€X\ó€€ó‹›XõZ]UùYJNÉBà\ÿ‹ö\[€àH›ù^⁄[ú]
+
+ô^Ÿõ‹ó€õã[ô KXŸZ€\èHôKôÀà[]ô\ûHõŸHõŸHäCBàÿ]Y€‹ûHH›úŸ[X›õﬁ
+Bà
+ô^ÿÿ]€õã[ô KBà»ïò[ú‹‹ùãîô[ùãïÿYŸ\»ãï][]Y\»ãîX⁄ÿY⁄[ô»ãì›\àóCBà
+CBà[[›[ùH›õù[Xô\ó⁄[ú]
+
+ò[[›[ù€õã[ô KZ[ó›ò[YOLå›\MLå
+CBà›XõZ]H›ôõ‹õW‹›XõZ]ÿù]€ä
+úÿ]ôWŸ^ÿùàã[ô K\OHúö[X\ûHã\ŸWÿ€€ùZ[ô\ó›⁄YUùYJCBàYà›XõZ]ÉBàYàõ›\ÿ‹ö\[€ãú›ö\
+
+H‹à[[›[ùHÉBà›ô\úõ‹äë[ù\àH\ÿ‹ö\[€à[ô[à[[›[ù‹ôX]\à[àô\õÀààYà[ô»OHô[àà[ŸHïŸZÿHXY[^õ»òH⁄X\⁄HòZYHXH⁄Yù\öKàäCBà[ŸNÉBà‹\ò][€úÀúôX€‹ôŸ^[úŸJBàù\⁄[ô\‹◊⁄YXö^ñ»òù\⁄[ô\‹◊⁄YóKBàÿ]Y€‹ûOXÿ]Y€‹ûKBà[[›[ùX[[›[ùBà\ÿ‹ö\[€èY\ÿ‹ö\[€ãú›ö\
+
+KBà›€ô\óŸ[XZ[[›€ô\óŸ[XZ[Bà
+CBà›ú›XÿŸ\‹ ë^[úŸHÿ]ôYààYà[ô»OHô[àà[ŸHìX][Z^öHX[YZYòY]ÿKàäCBà›úô\ù[ä
+CBà⁄]öY⁄ÉBà^[úŸ\»HŸ]ÿù\⁄[ô\‹◊Ÿ^[úŸ\ ö^ñ»òù\⁄[ô\‹◊⁄YóK›€ô\óŸ[XZ[
+CBà›õX\öŸ›€äàà»»»›
+	Ÿ^⁄\›‹ûIÀ[ô _HäCBàYà^[úŸ\ŒÉBà›õY]öX 
+ù›[‹ôX◊Ÿ^ã[ô K[€ô^J›[JV»ò[[›[ùóHõ‹àH[à^[úŸ\ JJCBàóŸ^Hë]Qúò[YJ^[úŸ\ V÷»ô^[úŸWŸ^Hãô\ÿ‹ö\[€àãòÿ]Y€‹ûHãò[[›[ùóWKúô[ò[YJBà€€[[úœ^√Bàô^[úŸWŸ^Héàë]HàYà[ô»OHô[àà[ŸHï\ôZHãBàô\ÿ‹ö\[€àéàë\ÿ‹ö\[€ààYà[ô»OHô[àà[ŸHìXY[^õ»ãBàòÿ]Y€‹ûHéàêÿ]Y€‹ûHàYà[ô»OHô[àà[ŸHí›[ôHãBàò[[›[ùéàê[[›[ù
+‘⁄
+HàYà[ô»OHô[àà[ŸHí⁄X\⁄H
+‘⁄
+HÉBàCBà
+CBà›ô]Yúò[YJóŸ^\ŸWÿ€€ùZ[ô\ó›⁄YUùYKYW⁄[ô^UùYJCBà[ŸNÉBà›ö[ôõ ìõ»^[úŸ\»ôX€‹ôYY]ààYà[ô»OHô[àà[ŸHíZ›[òHX][Z^öHX[^[‹ôZ€Ÿ]ÿHòYÀàäCBÉBà»OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOCBà»ãà’TQTàëT’–“‘√Bà»OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOCBô[YàYŸHOHîô\›ÿ⁄‹»éÉBàYŸW⁄XY\ä
+úô\›ÿ⁄◊›]Hã[ô K
+úô\›ÿ⁄◊‹›Xàã[ô JCBàõŸX›»HŸ]ÿù\⁄[ô\‹◊‹õŸX› ö^ñ»òù\⁄[ô\‹◊⁄YóK›€ô\óŸ[XZ[
+CBàYàõ›õŸX›ŒÉBà›ö[ôõ êYõŸX›»[ô\à
+äº'‰ÈàõŸX›»	à›ÿ⁄ äàôYõ‹ôHôX€‹ô[ô»ô\›ÿ⁄‹ÀààYà[ô»OHô[àà[ŸHì€ôŸ^òHöYXH⁄[öHXH
+äº'‰ÈàöYXHòH›€ äà›ÿ[ûòKàäCBà[ŸNÉBàõŸX›€X\H‹»úõŸX›€ò[YHóNàõ‹à[àõŸX›ﬂCBà⁄‹Ÿ[ó€ò[YHH›úŸ[X›õﬁ
+
+úŸ[X›‹õŸ‹ô\›ÿ⁄»ã[ô K\›
+õŸX›€X\öŸ^\ 
+JJCBà⁄‹Ÿ[ó‹HõŸX›€X\ÿ⁄‹Ÿ[ó€ò[YWCBà⁄]›ôõ‹õJúô\›ÿ⁄◊Ÿõ‹õHã€X\ó€€ó‹›XõZ]UùYJNÉBàÃKÃàH›ò€€[[ú äCBà]WÿYYHÃKõù[Xô\ó⁄[ú]
+
+ú]W‹ôXŸZ]ôYã[ô KZ[ó›ò[YOLKåò[YOLLå›\LKå
+CBàù^Wÿ€‹›HÃãõù[Xô\ó⁄[ú]
+Bà
+òù^Z[ô◊‹öXŸHã[ô KBàZ[ó›ò[YOLåBàò[YOYõÿ]
+⁄‹Ÿ[ó‹»òù^Z[ô◊‹öXŸHóJKBà›\LKåBà
+CBàõ›\»H›ù^⁄[ú]
+
+ô[]ô\ûW€õ›Hã[ô KXŸZ€\èHôKôÀà⁄€\ÿ[H[]ô\ûHäCBà›XõZ]H›ôõ‹õW‹›XõZ]ÿù]€ä
+ò€€ôö\õW‹ô\›ÿ⁄◊ÿùàã[ô K\OHúö[X\ûHäCBàYà›XõZ]ÉBà‹\ò][€úÀúôX€‹ô‹\ò⁄\ŸJBàù\⁄[ô\‹◊⁄YXö^ñ»òù\⁄[ô\‹◊⁄YóKBà›\Y\ó⁄YSõ€ôKBà\ò⁄\ŸW⁄][\◊€\›Vﬁ√BàúõŸX›⁄Yéà⁄‹Ÿ[ó‹»úõŸX›⁄YóKBàú]X[ù]WÿYYéà]WÿYYBàù[ö]ÿù^Z[ô◊‹öXŸHéàù^Wÿ€‹›BàWKBàõ›\œ[õ›\Àú›ö\
+
+KBà›€ô\óŸ[XZ[[›€ô\óŸ[XZ[Bà[ôœ[[ô√Bà
+CBàŸ]ÿù\⁄[ô\‹◊‹õŸX›Àò€X\ä
+CBà›ú›XÿŸ\‹ àêYY‹]WÿYYôﬂHX⁄‹À⁄][\»Ÿàÿ⁄‹Ÿ[ó€ò[Y_H»›ÿ⁄ÀààYà[ô»OHô[àà[ŸHàñö[Y[€ôŸ^ùÿHZ⁄]K›ö\[ôH‹]WÿYYôﬂHûXHÿ⁄‹Ÿ[ó€ò[Y_H›Ÿ[ûYH›€ÀàäCBà›úô\ù[ä
+CBÉBà»OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOCBà»ÀàRSHëP”‘ë√Bà»OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOCBô[YàYŸHOHëZ[HôX€‹ô»éÉBàYŸW⁄XY\ä
+ôZ[W›]Hã[ô K
+ôZ[W‹›Xàã[ô JCBà⁄‹Ÿ[óŸ]HH›ô]W⁄[ú]
+
+ò⁄€‹ŸWŸ]Hã[ô Kò[YOY]KùŸ^J
+JCBà»H⁄‹Ÿ[óŸ]Kö\€Ÿõ‹õX]
+
+CBàÿ[\»HŸ]ÿù\⁄[ô\‹◊‹ÿ[\ ö^ñ»òù\⁄[ô\‹◊⁄YóK›€ô\óŸ[XZ[^W‹›èY CBà^[úŸ\»HŸ]ÿù\⁄[ô\‹◊Ÿ^[úŸ\ ö^ñ»òù\⁄[ô\‹◊⁄YóK›€ô\óŸ[XZ[^W‹›èY CBàÿ[\◊‹›[HH›[J÷»ù›[óHõ‹à»[àÿ[\ CBà^‹›[HH›[JV»ò[[›[ùóHõ‹àH[à^[úŸ\ CBàKã»H›ò€€[[ú  CBàKõY]öX 
+úÿ[\◊€€óŸ]Hã[ô K[€ô^Jÿ[\◊‹›[JJCBàãõY]öX 
+ô^€€óŸ]Hã[ô K[€ô^J^‹›[JJCBàÀõY]öX 
+úÿ[\◊€\‹◊Ÿ^ã[ô K[€ô^Jÿ[\◊‹›[HH^‹›[JJCBà›òÿ\[€äï\»\»HZ[Hÿ\⁄õ›»›[[X\ûKà[ùô[ù‹ûHô\›ÿ⁄»€‹›»[ô‹ôY]ò[[òŸ\»\ôHòX⁄ŸYŸ\\ò][KààYà[ô»OHô[àà[ŸHí]HöH]Z\ÿ\öHÿH]\ö\öZ€»ÿHôYHÿH⁄Z›KàäCBà⁄]›ô^[ô\äîŸYHÿ[\»õ‹à\»]HàYà[ô»OHô[àà[ŸHê[ôÿ[XHX]^õ»XH\ôZHZHã^[ôYUùYJNÉBàYàÿ[\ŒÉBàÿ[\◊ŸàHë]Qúò[YJÿ[\ V√Bà»úÿ[WŸ]HãúõŸX›€ò[YHãú]X[ù]Hãù[ö]‹öXŸHãù›[ãú^[Y[ù€Y]Ÿãú^[Y[ù‹ôYô\ô[òŸHóCBàKúô[ò[YJBà€€[[úœ^√Bàúÿ[WŸ]Héà
+úÿ[\◊ÿ€€Ÿ]Hã[ô KBàúõŸX›€ò[YHéà
+úÿ[\◊ÿ€€‹õŸX›ã[ô KBàú]X[ù]Héà
+úÿ[\◊ÿ€€‹]X[ù]Hã[ô KBàù[ö]‹öXŸHéà
+úÿ[\◊ÿ€€›[ö]‹öXŸHã[ô KBàù›[éà
+úÿ[\◊ÿ€€››[ã[ô KBàú^[Y[ù€Y]Ÿéà
+úÿ[\◊ÿ€€‹^[Y[ùã[ô KBàú^[Y[ù‹ôYô\ô[òŸHéà
+úÿ[\◊ÿ€€‹^[Y[ù‹ôYô\ô[òŸHã[ô KBàCBà
+CBà›ô]Yúò[YJBàÿ[\◊ŸãBà\ŸWÿ€€ùZ[ô\ó›⁄YUùYKBàYW⁄[ô^UùYCBà
+CBà[ŸNÉBà›ù‹ö]Jìõ»ÿ[\»ôX€‹ôY€à\»]KààYà[ô»OHô[àà[ŸHíZ›[òHX]^õ»X[^[‹ôZ€Ÿ]ÿH\ôZHZKàäCBà⁄]›ô^[ô\äîŸYH^[úŸ\»õ‹à\»]HàYà[ô»OHô[àà[ŸHê[ôÿ[XHX][Z^öHXH\ôZHZHã^[ôYUùYJNÉBàYà^[úŸ\ŒÉBà›ô]Yúò[YJBàë]Qúò[YJ^[úŸ\ V÷»ô^[úŸWŸ]Hãòÿ]Y€‹ûHãô\ÿ‹ö\[€àãò[[›[ùóWKBà\ŸWÿ€€ùZ[ô\ó›⁄YUùYKBàYW⁄[ô^UùYCBà
+CBà[ŸNÉBà›ù‹ö]Jìõ»^[úŸ\»ôX€‹ôY€à\»]KààYà[ô»OHô[àà[ŸHíZ›[òHX][Z^öHX[^[‹ôZ€Ÿ]ÿH\ôZHZKàäCBÉBà»OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOCBà»àëT‘ï√Bà»OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOCBô[YàYŸHOHîô\‹ù»éÉBàYŸW⁄XY\ä
+úô\‹ù◊›]Hã[ô K
+úô\‹ù◊‹›Xàã[ôÀö^èXö^ñ»òù\⁄[ô\‹◊€ò[YHóJJCBàô\‹ùŸ]HHŸ]ÿù\⁄[ô\‹◊‹ô\‹ùŸ]Jö^ñ»òù\⁄[ô\‹◊⁄YóK›€ô\óŸ[XZ[
+CBà›[[X\ûHHô\‹ùŸ]V»ú›[[X\ûHóCBàZ[W‹ÿ[\»Hô\‹ùŸ]V»ôZ[W‹ÿ[\»óCBà‹‹õŸX›◊Ÿ]HHô\‹ùŸ]V»ù‹‹õŸX›»óCBà^[Y[ù€Y]Ÿ◊Ÿ]HHô\‹ùŸ]V»ú^[Y[ù€Y]Ÿ»óCBà^[úŸ\◊ÿûWÿÿ]Y€‹ûHHô\‹ùŸ]V»ô^[úŸ\◊ÿûWÿÿ]Y€‹ûHóCBà›[‹ÿ[\»H›[[X\ûKôŸ]
+ù›[‹ô]ô[ùYHãå
+HYà›[[X\ûH[ŸH›[Jõ›÷»ù›[óHõ‹àõ›»[àZ[W‹ÿ[\ CBà›[Ÿ^[úŸ\»H›[[X\ûKôŸ]
+ù›[Ÿ^[úŸ\»ãå
+HYà›[[X\ûH[ŸH›[Jõ›÷»ò[[›[ùóHõ‹àõ›»[à^[úŸ\◊ÿûWÿÿ]Y€‹ûJCBà›[‹ô\›ÿ⁄‹»H›[[X\ûKôŸ]
+ù›[‹ô\›ÿ⁄◊ÿ€‹›ãå
+HYà›[[X\ûH[ŸHåBà›[‹ÿ[\»H›[‹ÿ[\»Yà›[‹ÿ[\»\»õ›õ€ôH[ŸHåBà›[Ÿ^[úŸ\»H›[Ÿ^[úŸ\»Yà›[Ÿ^[úŸ\»\»õ›õ€ôH[ŸHåBà›[‹ô\›ÿ⁄‹»H›[‹ô\›ÿ⁄‹»Yà›[‹ô\›ÿ⁄‹»\»õ›õ€ôH[ŸHåBà›[‹õŸö]Hô\‹ùŸ]V»ù›[‹õŸö]óCBàKãÀH›ò€€[[ú 
+CBàKõY]öX 
+ù›[‹ÿ[\◊‹ô]àã[ô K[€ô^J›[‹ÿ[\ JCBàãõY]öX 
+ô\›Ÿ‹õ‹‹◊‹õŸö]ã[ô K[€ô^J›[‹õŸö]
+JCBàÀõY]öX 
+ù›[Ÿ^[úŸ\»ã[ô K[€ô^J›[Ÿ^[úŸ\ JCBàõY]öX 
+õô]ÿÿ\⁄‹‹»ã[ô K[€ô^J›[‹ÿ[\»H›[Ÿ^[úŸ\»H›[‹ô\›ÿ⁄‹ JCBàYàZ[W‹ÿ[\ŒÉBà›õX\öŸ›€äà»»»Z[Hÿ[\»ô[ôàYà[ô»OHô[àà[ŸHà»»»]Ÿ[ô[ô»ÿHX]^õ»XH⁄[H⁄Z›HäCBàZ[HHë]Qúò[YJZ[W‹ÿ[\ V÷»úÿ[WŸ^Hãù›[óWCBà›õ[ôWÿ⁄\ù
+Z[KúŸ]⁄[ô^
+úÿ[WŸ^HäJCBà€€€€€‹àH›ò€€[[ú äCBà⁄]€€€ÉBà›õX\öŸ›€äà»»»‹Ÿ[[ô»õŸX›»àYà[ô»OHô[àà[ŸHà»»»öYXHö[ò^õ›^ùÿHòZYHäCBà‹‹õŸ»Hë]Qúò[YJ‹‹õŸX›◊Ÿ]JKúŸ]⁄[ô^
+úõŸX›€ò[YHäV÷»ù›[óWCBà›òò\óÿ⁄\ù
+‹‹õŸ CBà⁄]€€‹éÉBà›õX\öŸ›€äà»»»ÿ[\»ûH^[Y[ùY]ŸàYà[ô»OHô[àà[ŸHà»»»X]^õ»›ÿHööXHXHX[\»äCBà^W€Y]Ÿ»Hë]Qúò[YJ^[Y[ù€Y]Ÿ◊Ÿ]JKúŸ]⁄[ô^
+ú^[Y[ù€Y]ŸäV÷»ù›[óWCBà›òò\óÿ⁄\ù
+^W€Y]Ÿ CBà[ŸNÉBà›ö[ôõ ì€òŸH[›HôX€‹ôÿ[\À[›\à⁄\ù»[ô[ú⁄Y⁄»⁄[\X\à\ôKààYà[ô»OHô[àà[ŸHïZ⁄\ôZ€ŸHX]^õÀ⁄]HòHZ›⁄[]Hö][€ôZÿ[òH\KàäCBàYà^[úŸ\◊ÿûWÿÿ]Y€‹ûNÉBà›õX\öŸ›€äà»»»^[úŸ\»ûHÿ]Y€‹ûHàYà[ô»OHô[àà[ŸHà»»»X][Z^öH›ÿHXZ›[ôHäCBà^àHë]Qúò[YJ^[úŸ\◊ÿûWÿÿ]Y€‹ûJKúŸ]⁄[ô^
+òÿ]Y€‹ûHäV÷»ò[[›[ùóWCBà›òò\óÿ⁄\ù
+^äCBÉBú›ô]öY\ä
+CBú›òÿ\[€ä
+ôõ€›\óÿÿ\[€àã[ô JCB
