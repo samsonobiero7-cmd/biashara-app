@@ -1,4 +1,4 @@
-const CACHE_NAME = "biashara-offline-shell-v11";
+const CACHE_NAME = "biashara-offline-shell-v12";
 const APP_FILES = [
   "./index.html",
   "./app.js",
