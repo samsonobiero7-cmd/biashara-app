@@ -1024,6 +1024,10 @@ with st.sidebar:
     def navigate_to_page(page_name):
         st.session_state["biashara_page"] = page_name
 
+    def open_business(business_name):
+        st.session_state.active_business = business_name
+        st.session_state.biashara_page = "Products"
+
     page = st.radio(
         "MENU",
         list(page_labels),
@@ -1140,15 +1144,14 @@ elif page == "Businesses":
                         st.markdown(f"**{business['business_name']}**")
                         st.caption(business["business_type"])
                     with action_col:
-                        if st.button(
+                        st.button(
                             "Open" if lang == "en" else "Fungua",
                             key=f"open_business_{business['business_id']}",
                             type="primary",
                             use_container_width=True,
-                        ):
-                            st.session_state.active_business = business["business_name"]
-                            st.session_state.biashara_page = "Products"
-                            st.rerun()
+                            on_click=open_business,
+                            args=(business["business_name"],),
+                        )
         else:
             st.info(t("no_biz_yet", lang))
     with right:
