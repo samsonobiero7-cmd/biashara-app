@@ -860,8 +860,15 @@ with st.sidebar:
         t("nav_daily", lang): "Daily records",
         t("nav_reports", lang): "Reports",
     }
-    page_label = st.radio("MENU", list(pages.keys()), label_visibility="collapsed")
-    page = pages[page_label]
+    page_labels = {page_name: label for label, page_name in pages.items()}
+    page = st.radio(
+        "MENU",
+        list(page_labels),
+        format_func=lambda page_name: page_labels[page_name],
+        key="biashara_page",
+        bind="query-params",
+        label_visibility="collapsed",
+    )
     st.divider()
     st.caption(t("sidebar_footer_1", lang))
     st.caption(t("sidebar_footer_2", lang))
