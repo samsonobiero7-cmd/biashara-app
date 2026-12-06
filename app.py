@@ -982,14 +982,6 @@ with st.sidebar:
         t("nav_reports", lang): "Reports",
     }
     page_labels = {page_name: label for label, page_name in pages.items()}
-    page = st.radio(
-        "MENU",
-        list(page_labels),
-        format_func=lambda page_name: page_labels[page_name],
-        key="biashara_page",
-        bind="query-params",
-        label_visibility="collapsed",
-    )
     st.divider()
     st.download_button(
         "Download my data backup",
@@ -1005,28 +997,17 @@ with st.sidebar:
     )
     st.button("Sign out", on_click=st.logout, use_container_width=True)
 
-if not biz and page != "Businesses":
-    st.warning(t("warn_no_biz", lang))
-    st.stop()
-
-
-def navigate_from_main_menu():
-    selected_page = st.session_state["main_service_nav"]
-    st.query_params["biashara_page"] = page_labels[selected_page]
-    st.session_state["biashara_page"] = selected_page
-
-
-# Keep the service switcher on the main screen so mobile users can change
-# sections without opening the sidebar or relying on browser history.
-if st.session_state.get("main_service_nav") != page:
-    st.session_state["main_service_nav"] = page
-st.selectbox(
+page = st.selectbox(
     "Go to a service" if lang == "en" else "Nenda kwenye huduma",
     list(page_labels),
     format_func=lambda page_name: page_labels[page_name],
-    key="main_service_nav",
-    on_change=navigate_from_main_menu,
+    key="biashara_page",
+    bind="query-params",
 )
+
+if not biz and page != "Businesses":
+    st.warning(t("warn_no_biz", lang))
+    st.stop()
 
 
 # ---------- Header Helper ----------
