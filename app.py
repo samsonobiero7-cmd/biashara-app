@@ -75,6 +75,16 @@ st.html("""
       hostDocument.head.appendChild(style);
     }
     style.textContent = `
+      #GithubIcon, #MainMenu, #viewerBadge,
+      [data-testid="stAppDeployButton"],
+      [data-testid="stStatusWidget"],
+      [data-testid="stFooter"],
+      .viewerBadge_container__1QSob,
+      .styles_viewerBadge__1yB5_,
+      .viewerBadge_link__1S137,
+      .viewerBadge_text__1JaDK,
+      [class*="viewerBadge_container"],
+      [class*="viewerBadge_link"],
       a[href*="share.streamlit.io/user/"],
       a[href*="streamlit.io/cloud"] {
         display: none !important;
@@ -123,7 +133,13 @@ div[data-testid="stMetric"] {
 .small-muted { color:#718078 !important; font-size:0.88rem; }
 div[data-testid="stDataFrame"] { border-radius:12px; }
 [data-testid="stToolbarActions"] { display:none !important; }
-[data-testid="stFooter"], [data-testid="stStatusWidget"] { display:none !important; }
+[data-testid="stFooter"], [data-testid="stStatusWidget"],
+[data-testid="stAppDeployButton"], #GithubIcon, #MainMenu, #viewerBadge,
+.viewerBadge_container__1QSob, .styles_viewerBadge__1yB5_,
+.viewerBadge_link__1S137, .viewerBadge_text__1JaDK,
+[class*="viewerBadge_container"], [class*="viewerBadge_link"] {
+  display:none !important; visibility:hidden !important; pointer-events:none !important;
+}
 footer { display:none !important; }
 @media (max-width: 640px) {
   html, body, [data-testid="stAppViewContainer"] { overflow-x:hidden; }
