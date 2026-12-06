@@ -1025,13 +1025,29 @@ with st.sidebar:
     }
     page_labels = {page_name: label for label, page_name in pages.items()}
 
-    def navigate_to_page(page_name):
+    def set_navigation_page(page_name):
+        current_page = st.session_state.get("biashara_page", "Overview")
+        if current_page != page_name:
+            history = st.session_state.setdefault("_biashara_page_history", [])
+            if not history or history[-1] != current_page:
+                history.append(current_page)
+            del history[:-20]
         st.session_state["biashara_page"] = page_name
+        st.session_state["_biashara_last_page"] = page_name
+
+    def navigate_to_page(page_name):
+        set_navigation_page(page_name)
+
+    def go_back():
+        history = st.session_state.setdefault("_biashara_page_history", [])
+        page_name = history.pop() if history else "Overview"
+        st.session_state["biashara_page"] = page_name
+        st.session_state["_biashara_last_page"] = page_name
 
     def open_business(business_name):
         st.session_state.active_business = business_name
         st.session_state.business_selector = business_name
-        st.session_state.biashara_page = "Products"
+        set_navigation_page("Products")
 
     def add_business():
         name = st.session_state["new_business_name"].strip()
@@ -1063,6 +1079,15 @@ with st.sidebar:
         bind="query-params",
         label_visibility="collapsed",
     )
+    last_page = st.session_state.get("_biashara_last_page")
+    if last_page is None:
+        st.session_state["_biashara_last_page"] = page
+    elif last_page != page:
+        history = st.session_state.setdefault("_biashara_page_history", [])
+        if not history or history[-1] != last_page:
+            history.append(last_page)
+        del history[:-20]
+        st.session_state["_biashara_last_page"] = page
     st.divider()
     st.download_button(
         "Download my data backup",
@@ -1087,6 +1112,12 @@ if not biz and page != "Businesses":
 def page_header(title, subtitle):
     c1, c2 = st.columns([4, 1])
     with c1:
+        if page != "Overview":
+            st.button(
+                "← Back" if lang == "en" else "← Rudi",
+                key=f"page_back_{page}",
+                on_click=go_back,
+            )
         st.title(title)
         st.caption(subtitle)
     with c2:
