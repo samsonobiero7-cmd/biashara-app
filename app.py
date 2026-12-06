@@ -26,26 +26,32 @@ st.set_page_config(
 st.html("""
 <script>
 (() => {
+  let hostDocument = document;
+  try { hostDocument = window.parent.document; } catch (_) {}
   const upsert = (selector, tag, attributes) => {
-    let element = document.head.querySelector(selector);
+    let element = hostDocument.head.querySelector(selector);
     if (!element) {
-      element = document.createElement(tag);
-      document.head.appendChild(element);
+      element = hostDocument.createElement(tag);
+      hostDocument.head.appendChild(element);
     }
     for (const [name, value] of Object.entries(attributes)) {
       element.setAttribute(name, value);
     }
   };
 
+  upsert('meta[name="viewport"]', 'meta', {
+    name: 'viewport',
+    content: 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
+  });
   upsert('link[rel="manifest"]', 'link', {
-    rel: 'manifest', href: '/app/static/manifest.json?v=4'
+    rel: 'manifest', href: '/app/static/manifest.json?v=5'
   });
   upsert('link[rel="icon"]', 'link', {
-    rel: 'icon', type: 'image/png', href: '/app/static/icon-192.png?v=4'
+    rel: 'icon', type: 'image/png', href: '/app/static/icon-192.png?v=5'
   });
   upsert('link[rel="apple-touch-icon"]', 'link', {
     rel: 'apple-touch-icon', sizes: '180x180',
-    href: '/app/static/apple-touch-icon.png?v=4'
+    href: '/app/static/apple-touch-icon.png?v=5'
   });
   upsert('meta[name="apple-mobile-web-app-capable"]', 'meta', {
     name: 'apple-mobile-web-app-capable', content: 'yes'
@@ -60,7 +66,6 @@ st.html("""
   // Community Cloud adds creator and Streamlit links outside the app frame.
   // Hide those chrome links without affecting Biashara's own navigation.
   try {
-    const hostDocument = window.parent.document;
     const styleId = 'biashara-hide-host-badges';
     let style = hostDocument.getElementById(styleId);
     if (!style) {
@@ -119,6 +124,16 @@ div[data-testid="stDataFrame"] { border-radius:12px; }
 [data-testid="stToolbarActions"] { display:none !important; }
 [data-testid="stFooter"], [data-testid="stStatusWidget"] { display:none !important; }
 footer { display:none !important; }
+@media (max-width: 640px) {
+  html, body, [data-testid="stAppViewContainer"] { overflow-x:hidden; }
+  [data-testid="stSidebar"] [data-testid="stRadio"] label {
+    min-height:48px; padding:8px 10px; box-sizing:border-box;
+    align-items:center; font-size:1rem;
+  }
+  [data-testid="stSidebar"] [data-testid="stRadio"] label p { font-size:1rem; }
+  input, textarea, select { font-size:16px !important; }
+  .stButton > button, .stFormSubmitButton > button { min-height:48px; }
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -1005,6 +1020,10 @@ with st.sidebar:
         t("nav_reports", lang): "Reports",
     }
     page_labels = {page_name: label for label, page_name in pages.items()}
+
+    def navigate_to_page(page_name):
+        st.session_state["biashara_page"] = page_name
+
     page = st.radio(
         "MENU",
         list(page_labels),
@@ -1061,6 +1080,15 @@ if page == "Overview":
     b.metric(t("todays_expenses", lang), money(overview["todays_expenses"]))
     c.metric(t("products_count", lang), len(products))
     d.metric(t("low_stock_items", lang), len(low_stock))
+    st.markdown("### Quick actions" if lang == "en" else "### Hatua za haraka")
+    st.button(
+        "＋  Record a sale" if lang == "en" else "＋  Rekodi mauzo",
+        key="overview_record_sale",
+        type="primary",
+        use_container_width=True,
+        on_click=navigate_to_page,
+        args=("Sales",),
+    )
     st.write("")
     left, right = st.columns([1.4, 1], gap="large")
     with left:
