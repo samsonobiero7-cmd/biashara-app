@@ -69,6 +69,26 @@ def register_business_fields(business_id, field_names, owner_email):
         conn.close()
 
 
+def get_business_fields(business_id, owner_email):
+    owner_email = _normalized_email(owner_email)
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            _assert_business_owner(cursor, business_id, owner_email)
+            cursor.execute(
+                """
+                SELECT field_name
+                FROM business_fields
+                WHERE business_id = %s
+                ORDER BY field_id
+                """,
+                (business_id,),
+            )
+            return [row["field_name"] for row in cursor.fetchall()]
+    finally:
+        conn.close()
+
+
 def add_product_with_custom_fields(
     business_id,
     product_name,

@@ -355,10 +355,6 @@ except RuntimeError as error:
     st.error(str(error))
     st.stop()
 
-if "custom_attributes" not in st.session_state:
-    st.session_state.custom_attributes = {}
-
-
 def get_conn():
     return operations.get_db_connection()
 
@@ -1142,6 +1138,7 @@ elif page == "Businesses":
 elif page == "Products":
     page_header(t("prod_title", lang), t("prod_sub", lang, biz=biz["business_name"]))
     products = get_business_products(biz["business_id"], owner_email)
+    extra_fields = operations.get_business_fields(biz["business_id"], owner_email)
     tab1, tab2, tab3 = st.tabs([t("tab_prod_list", lang), t("tab_add_prod", lang), t("tab_custom_attr", lang)])
     with tab1:
         if products:
@@ -1176,7 +1173,6 @@ elif page == "Products":
             col3, col4 = st.columns(2)
             buy = col3.number_input(t("buying_price", lang), min_value=0.0, step=1.0)
             sell = col4.number_input(t("selling_price", lang), min_value=0.0, step=1.0)
-            extra_fields = st.session_state.custom_attributes.get(str(biz["business_id"]), [])
             extras = {}
             if extra_fields:
                 st.markdown("**Business-specific details**" if lang == "en" else "**Maelezo maalum ya biashara**")
@@ -1208,7 +1204,7 @@ elif page == "Products":
     with tab3:
         st.markdown("### Give this business its own product fields" if lang == "en" else "### Weka sifa maalum za bidhaa")
         st.caption("For example: brand, size, wattage, grain variety, colour or model." if lang == "en" else "Kwa mfano: kampuni, ukubwa, rangi au aina.")
-        current = st.session_state.custom_attributes.get(str(biz["business_id"]), [])
+        current = extra_fields
         if current:
             st.write(("Current attributes: **" if lang == "en" else "Sifa za sasa: **") + ", ".join(current) + "**")
         else:
@@ -1222,7 +1218,9 @@ elif page == "Products":
                 elif attr.strip().lower() in [x.lower() for x in current]:
                     st.warning("That attribute already exists." if lang == "en" else "Sifa hiyo tayari ipo.")
                 else:
-                    st.session_state.custom_attributes[str(biz["business_id"])] = current + [attr.strip()]
+                    operations.register_business_fields(
+                        biz["business_id"], [attr.strip()], owner_email
+                    )
                     st.success(f"'{attr.strip()}' will now appear when adding products." if lang == "en" else f"'{attr.strip()}' itaonekana sasa ukiongeza bidhaa.")
                     st.rerun()
 
