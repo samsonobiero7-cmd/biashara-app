@@ -1012,6 +1012,15 @@ def page_url(page_name):
     return "?" + urlencode({"biashara_page": page_labels[page_name]})
 
 
+def route_button_html(page_name, label):
+    return (
+        "<a class='biashara-route-button' href='{href}'>{label}</a>".format(
+            href=html_escape(page_url(page_name), quote=True),
+            label=html_escape(label),
+        )
+    )
+
+
 mobile_nav_items = [
     ("Overview", "🏠", "Home" if lang == "en" else "Nyumbani"),
     ("Sales", "🛒", "Sales" if lang == "en" else "Mauzo"),
@@ -1035,6 +1044,13 @@ mobile_nav_links = "".join(
 st.html(f"""
 <style>
 .biashara-mobile-nav {{ display:none; }}
+.biashara-route-button {{
+  display:flex; align-items:center; justify-content:center; width:100%;
+  min-height:42px; padding:8px 12px; border-radius:10px;
+  background:#0E763F; color:#fff !important; text-decoration:none !important;
+  font-weight:600; text-align:center; box-sizing:border-box;
+}}
+.biashara-route-button:hover {{ background:#0B5D32; color:#fff !important; }}
 @media (max-width: 640px) {{
   .block-container {{ padding-bottom: calc(6rem + env(safe-area-inset-bottom)) !important; }}
   .biashara-mobile-nav {{
@@ -1107,7 +1123,8 @@ if page == "Overview":
         for col, (page_name, label) in zip(
             quick_action_cols, quick_actions[row_start:row_start + 2]
         ):
-            col.link_button(label, page_url(page_name), use_container_width=True)
+            with col:
+                st.html(route_button_html(page_name, label), width="stretch")
     st.write("")
     left, right = st.columns([1.4, 1], gap="large")
     with left:
@@ -1651,4 +1668,5 @@ elif page == "More":
     for row_start in range(0, len(more_actions), 2):
         cols = st.columns(2)
         for col, (page_name, label) in zip(cols, more_actions[row_start:row_start + 2]):
-            col.link_button(label, page_url(page_name), use_container_width=True)
+            with col:
+                st.html(route_button_html(page_name, label), width="stretch")
