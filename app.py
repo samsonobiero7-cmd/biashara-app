@@ -38,20 +38,21 @@ st.html("""
       element.setAttribute(name, value);
     }
   };
+  const appStaticUrl = (file) => new URL(`app/static/${file}`, window.location.href).href;
 
   upsert('meta[name="viewport"]', 'meta', {
     name: 'viewport',
     content: 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
   });
   upsert('link[rel="manifest"]', 'link', {
-    rel: 'manifest', href: '/app/static/manifest.json?v=5'
+    rel: 'manifest', href: appStaticUrl('manifest.json?v=6')
   });
   upsert('link[rel="icon"]', 'link', {
-    rel: 'icon', type: 'image/png', href: '/app/static/icon-192.png?v=5'
+    rel: 'icon', type: 'image/png', href: appStaticUrl('icon-192.png?v=6')
   });
   upsert('link[rel="apple-touch-icon"]', 'link', {
     rel: 'apple-touch-icon', sizes: '180x180',
-    href: '/app/static/apple-touch-icon.png?v=5'
+    href: appStaticUrl('apple-touch-icon.png?v=6')
   });
   upsert('meta[name="apple-mobile-web-app-capable"]', 'meta', {
     name: 'apple-mobile-web-app-capable', content: 'yes'
