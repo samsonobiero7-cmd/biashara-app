@@ -1581,6 +1581,3 @@ elif page == "Reports":
         st.markdown("### Expenses by category" if lang == "en" else "### Matumizi kwa makundi")
         expdf = pd.DataFrame(expenses_by_category).set_index("category")[["amount"]]
         st.bar_chart(expdf)
-
-st.divider()
-st.caption(t("footer_caption", lang))
