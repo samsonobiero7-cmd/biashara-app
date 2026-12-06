@@ -1002,7 +1002,10 @@ with st.sidebar:
         biz_map = {b["business_name"]: b for b in businesses}
         names = list(biz_map.keys())
         default_idx = names.index(st.session_state["active_business"]) if st.session_state.get("active_business") in names else 0
-        chosen_name = st.selectbox(t("current_biz", lang), names, index=default_idx)
+        chosen_name = st.selectbox(
+            t("current_biz", lang), names, index=default_idx,
+            key="business_selector",
+        )
         st.session_state.active_business = chosen_name
         biz = biz_map[chosen_name]
     else:
@@ -1026,7 +1029,30 @@ with st.sidebar:
 
     def open_business(business_name):
         st.session_state.active_business = business_name
+        st.session_state.business_selector = business_name
         st.session_state.biashara_page = "Products"
+
+    def add_business():
+        name = st.session_state["new_business_name"].strip()
+        if not name:
+            st.session_state.new_business_error = (
+                "Please enter a business name."
+                if lang == "en" else "Tafadhali weka jina la biashara."
+            )
+            return
+        kind = st.session_state["new_business_type"]
+        new_id = operations.register_business(
+            business_name=name,
+            business_type=kind,
+            owner_email=owner_email,
+        )
+        get_all_businesses.clear()
+        st.session_state.active_business = name
+        st.session_state.business_selector = name
+        st.session_state.new_business_notice = (
+            f"{name} has been added (ID: {new_id})."
+            if lang == "en" else f"{name} imeongezwa (ID: {new_id})."
+        )
 
     page = st.radio(
         "MENU",
@@ -1129,6 +1155,10 @@ if page == "Overview":
 # ============================================================
 elif page == "Businesses":
     page_header(t("biz_title", lang), t("biz_sub", lang))
+    if st.session_state.get("new_business_error"):
+        st.error(st.session_state.pop("new_business_error"))
+    if st.session_state.get("new_business_notice"):
+        st.success(st.session_state.pop("new_business_notice"))
     left, right = st.columns([1.15, 1], gap="large")
     with left:
         st.markdown(f"### {t('your_businesses', lang)}")
@@ -1157,25 +1187,19 @@ elif page == "Businesses":
     with right:
         st.markdown(f"### {t('add_a_biz', lang)}")
         with st.form("add_business", clear_on_submit=True):
-            name = st.text_input(t("biz_name_lbl", lang), placeholder="e.g. Mama Njeri's Shop")
+            name = st.text_input(
+                t("biz_name_lbl", lang), placeholder="e.g. Mama Njeri's Shop",
+                key="new_business_name",
+            )
             kind = st.selectbox(
                 t("biz_cat_lbl", lang),
-                ["Grocery", "Hardware", "Electrical", "Cereal", "Retail shop", "Other"]
+                ["Grocery", "Hardware", "Electrical", "Cereal", "Retail shop", "Other"],
+                key="new_business_type",
             )
-            submitted = st.form_submit_button(t("add_biz_btn", lang), type="primary", use_container_width=True)
-            if submitted:
-                if not name.strip():
-                    st.error("Please enter a business name." if lang == "en" else "Tafadhali weka jina la biashara.")
-                else:
-                    new_id = operations.register_business(
-                        business_name=name.strip(),
-                        business_type=kind,
-                        owner_email=owner_email,
-                    )
-                    get_all_businesses.clear()
-                    st.session_state.active_business = name.strip()
-                    st.success(f"{name.strip()} has been added (ID: {new_id})." if lang == "en" else f"{name.strip()} imeongezwa (ID: {new_id}).")
-                    st.rerun()
+            st.form_submit_button(
+                t("add_biz_btn", lang), type="primary", use_container_width=True,
+                on_click=add_business,
+            )
     st.caption(t("biz_caption", lang))
 
 # ============================================================
