@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 from datetime import date
 import hashlib
+import json
 from pathlib import Path
 import psycopg
 import setup_biashara
@@ -18,6 +19,65 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+st.session_state.setdefault("biashara_theme", "dark")
+
+
+def toggle_biashara_theme():
+    st.session_state["biashara_theme"] = (
+        "light" if st.session_state.get("biashara_theme", "dark") == "dark" else "dark"
+    )
+
+
+@st.fragment
+def render_theme_control(language):
+    is_dark = st.session_state.get("biashara_theme", "dark") == "dark"
+    if language == "sw":
+        help_text = "Badili kwenda mwonekano mwepesi" if is_dark else "Badili kwenda mwonekano wa giza"
+    else:
+        help_text = "Switch to light mode" if is_dark else "Switch to dark mode"
+
+    st.button(
+        "☀️" if is_dark else "🌙",
+        key="biashara_theme_toggle",
+        help=help_text,
+        on_click=toggle_biashara_theme,
+    )
+
+    palette = (
+        {
+            "color_scheme": "dark", "background": "#111813", "panel": "#1c2b21",
+            "text": "#eef5ef", "border": "rgba(180, 200, 185, 0.2)",
+        }
+        if is_dark
+        else {
+            "color_scheme": "light", "background": "#f5f8f6", "panel": "#ffffff",
+            "text": "#17231b", "border": "rgba(35, 65, 45, 0.16)",
+        }
+    )
+    st.html(
+        f"""<script>
+        (() => {{
+          const palette = {json.dumps(palette)};
+          const root = document.documentElement;
+          const tokens = {{
+            '--biz-bg': palette.background,
+            '--biz-panel': palette.panel,
+            '--biz-text': palette.text,
+            '--biz-border': palette.border,
+            '--background-color': palette.background,
+            '--secondary-background-color': palette.panel,
+            '--text-color': palette.text,
+            '--border-color': palette.border
+          }};
+          for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value);
+          root.style.colorScheme = palette.color_scheme;
+          const themeMeta = document.querySelector('meta[name="theme-color"]');
+          if (themeMeta) themeMeta.setAttribute('content', palette.background);
+        }})();
+        </script>""",
+        unsafe_allow_javascript=True,
+    )
 
 # ---------- Custom Mobile App Icon & PWA Manifest Links ----------
 # These tags must be in the document head for browsers to use Biashara's
@@ -61,7 +121,7 @@ st.html("""
     name: 'apple-mobile-web-app-title', content: 'Biashara'
   });
   upsert('meta[name="apple-mobile-web-app-status-bar-style"]', 'meta', {
-    name: 'apple-mobile-web-app-status-bar-style', content: 'black'
+    name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent'
   });
   upsert('meta[name="theme-color"]', 'meta', {
     name: 'theme-color', content: '#111813'
@@ -105,10 +165,21 @@ st.html("""
 # ---------- Forest-Green & Clean Card Styling (Light/Dark Mode Compatible) ----------
 st.markdown("""
 <style>
-:root { --green:#16764a; }
+:root {
+  --green:#16764a; --biz-bg:#111813; --biz-panel:#1c2b21;
+  --biz-text:#eef5ef; --biz-border:rgba(180, 200, 185, 0.2);
+  color-scheme:dark;
+}
+html, body, .stApp, [data-testid="stAppViewContainer"] {
+  background-color:var(--biz-bg) !important; color:var(--biz-text) !important;
+}
+[data-testid="stSidebar"], [data-testid="stSidebarContent"] {
+  background-color:var(--biz-panel) !important; color:var(--biz-text) !important;
+}
+[data-testid="stHeader"] { background-color:var(--biz-bg) !important; }
 .block-container { padding-top:1.5rem; padding-bottom:3rem; max-width:1500px; }
 div[data-testid="stMetric"] {
-  border:1px solid rgba(128, 128, 128, 0.25); padding:16px;
+  border:1px solid var(--biz-border); background:var(--biz-panel); padding:16px;
   border-radius:14px;
 }
 .stButton > button, .stFormSubmitButton > button {
@@ -135,6 +206,12 @@ div[data-testid="stMetric"] {
 }
 .small-muted { color:#718078 !important; font-size:0.88rem; }
 div[data-testid="stDataFrame"] { border-radius:12px; }
+/* Keep page changes steady instead of animating each newly rendered block. */
+[data-testid="stAppViewContainer"], [data-testid="stAppViewBlockContainer"],
+[data-testid="stElementContainer"], [data-testid="stSidebar"],
+[data-testid="stSidebarContent"] {
+  animation:none !important; transition:none !important;
+}
 [data-testid="stToolbarActions"] { display:none !important; }
 [data-testid="stFooter"], [data-testid="stStatusWidget"],
 [data-testid="stAppDeployButton"], #GithubIcon, #MainMenu, #viewerBadge,
@@ -172,7 +249,7 @@ UI_STRINGS = {
         "nav_expenses": "💸  Expenses",
         "nav_restocks": "📦  Supplier restocks",
         "nav_daily": "📅  Daily records",
-        "nav_reports": "📊  Reports",
+        "nav_reports": "📊  Money summary",
         "warn_no_biz": "Add your first business using **🏪 My businesses** in the sidebar.",
         "overview_title": "Hello 👋",
         "overview_sub": "Here's what's happening at {biz} today.",
@@ -242,12 +319,27 @@ UI_STRINGS = {
         "sales_col_total": "Total (KSh)",
         "sales_col_payment": "Payment",
         "sales_col_payment_reference": "Reference / Code",
-        "reports_title": "Reports & insights",
-        "reports_sub": "Overall performance for {biz}.",
+        "reports_title": "Business money summary",
+        "reports_sub": "A simple summary for {biz}.",
         "total_sales_rev": "Total sales revenue",
         "est_gross_profit": "Estimated gross profit",
         "total_expenses": "Total expenses",
         "net_cash_pos": "Net cash position",
+        "report_sales_total": "Money from sales",
+        "report_stock_cost": "Money spent on stock",
+        "report_other_cost": "Other business costs",
+        "report_cash_left": "Money left (estimate)",
+        "report_cash_help": "Sales minus stock purchases and other recorded costs.",
+        "report_cash_positive": "After recorded stock and other costs, about {amount} remains.",
+        "report_cash_negative": "Recorded stock and other costs are about {amount} more than recorded sales.",
+        "report_all_time": "Totals include all records since you started using Biashara.",
+        "report_details": "See simple breakdowns",
+        "report_payment": "Sales by payment method",
+        "report_products": "Products bringing in the most money",
+        "report_expenses": "Where the business spent money",
+        "report_profit": "Estimated profit on products sold",
+        "report_profit_help": "Sales less the buying cost of the items sold, before other costs.",
+        "report_no_data": "There are no sales or expenses yet. Once you record them, this page will show a simple summary.",
         "footer_caption": "Biashara • Built for everyday businesses",
     },
     "sw": {
@@ -263,7 +355,7 @@ UI_STRINGS = {
         "nav_expenses": "💸  Matumizi",
         "nav_restocks": "📦  Kuongeza stoo",
         "nav_daily": "📅  Rekodi za kila siku",
-        "nav_reports": "📊  Ripoti",
+        "nav_reports": "📊  Muhtasari wa pesa",
         "warn_no_biz": "Ongeza biashara yako ya kwanza kupitia **🏪 Biashara zangu** pembeni.",
         "overview_title": "Habari 👋",
         "overview_sub": "Haya ndiyo yanayoendelea katika {biz} leo.",
@@ -333,12 +425,27 @@ UI_STRINGS = {
         "sales_col_total": "Jumla (KSh)",
         "sales_col_payment": "Malipo",
         "sales_col_payment_reference": "Kumbukumbu",
-        "reports_title": "Ripoti na takwimu",
-        "reports_sub": "Utendaji wa jumla wa {biz}.",
+        "reports_title": "Muhtasari wa pesa za biashara",
+        "reports_sub": "Muhtasari rahisi wa {biz}.",
         "total_sales_rev": "Jumla ya mapato ya mauzo",
         "est_gross_profit": "Makadirio ya faida ghafi",
         "total_expenses": "Jumla ya matumizi",
         "net_cash_pos": "Salio halisi la fedha",
+        "report_sales_total": "Pesa zilizopatikana kwa mauzo",
+        "report_stock_cost": "Pesa zilizotumika kununua stoo",
+        "report_other_cost": "Matumizi mengine ya biashara",
+        "report_cash_left": "Makadirio ya pesa iliyobaki",
+        "report_cash_help": "Mauzo ukitoa ununuzi wa stoo na matumizi mengine yaliyorekodiwa.",
+        "report_cash_positive": "Baada ya stoo na matumizi yaliyorekodiwa, karibu {amount} imebaki.",
+        "report_cash_negative": "Stoo na matumizi yaliyorekodiwa yanazidi mauzo kwa karibu {amount}.",
+        "report_all_time": "Jumla inajumuisha rekodi zote tangu uanze kutumia Biashara.",
+        "report_details": "Angalia maelezo rahisi zaidi",
+        "report_payment": "Mauzo kwa njia ya malipo",
+        "report_products": "Bidhaa zilizoingiza pesa nyingi zaidi",
+        "report_expenses": "Matumizi ya biashara yalikuwa wapi",
+        "report_profit": "Makadirio ya faida kwa bidhaa zilizouzwa",
+        "report_profit_help": "Mauzo ukitoa bei ya kununua bidhaa zilizouzwa, kabla ya matumizi mengine.",
+        "report_no_data": "Bado hakuna mauzo au matumizi. Ukiziingiza, ukurasa huu utaonyesha muhtasari rahisi.",
         "footer_caption": "Biashara • Imejengwa kwa ajili ya biashara za kila siku",
     }
 }
@@ -1003,11 +1110,13 @@ def get_business_report_data(bid, owner_email):
 # ---------- Sidebar ----------
 businesses = get_all_businesses(owner_email)
 with st.sidebar:
-    logo_col, title_col = st.columns([1, 4])
+    logo_col, title_col, theme_col = st.columns([1, 3.6, 0.8])
     with logo_col:
         st.image("logo.png", width=40)
     with title_col:
         st.markdown("## Biashara")
+    with theme_col:
+        render_theme_control(st.session_state.get("lang", "en"))
     lang_choice = st.selectbox(
         "Language / Lugha",
         ["English", "Kiswahili"],
@@ -1656,38 +1765,52 @@ elif page == "Reports":
     page_header(t("reports_title", lang), t("reports_sub", lang, biz=biz["business_name"]))
     report_data = get_business_report_data(biz["business_id"], owner_email)
     summary = report_data["summary"]
-    daily_sales = report_data["daily_sales"]
-    top_products_data = report_data["top_products"]
-    payment_methods_data = report_data["payment_methods"]
+    top_products = report_data["top_products"]
+    payment_methods = report_data["payment_methods"]
     expenses_by_category = report_data["expenses_by_category"]
-    total_sales = summary.get("total_revenue", 0.0) if summary else sum(row["total"] for row in daily_sales)
+    total_sales = summary.get("total_revenue", 0.0) if summary else 0.0
     total_expenses = summary.get("total_expenses", 0.0) if summary else sum(row["amount"] for row in expenses_by_category)
     total_restocks = summary.get("total_restock_cost", 0.0) if summary else 0.0
     total_sales = total_sales if total_sales is not None else 0.0
     total_expenses = total_expenses if total_expenses is not None else 0.0
     total_restocks = total_restocks if total_restocks is not None else 0.0
     total_profit = report_data["total_profit"]
-    a, b, c, d = st.columns(4)
-    a.metric(t("total_sales_rev", lang), money(total_sales))
-    b.metric(t("est_gross_profit", lang), money(total_profit))
-    c.metric(t("total_expenses", lang), money(total_expenses))
-    d.metric(t("net_cash_pos", lang), money(total_sales - total_expenses - total_restocks))
-    if daily_sales:
-        st.markdown("### Daily sales trend" if lang == "en" else "### Mwenendo wa mauzo ya kila siku")
-        daily = pd.DataFrame(daily_sales)[["sale_day", "total"]]
-        st.line_chart(daily.set_index("sale_day"))
-        col_l, col_r = st.columns(2)
-        with col_l:
-            st.markdown("### Top selling products" if lang == "en" else "### Bidhaa zinazouzwa zaidi")
-            top_prods = pd.DataFrame(top_products_data).set_index("product_name")[["total"]]
-            st.bar_chart(top_prods)
-        with col_r:
-            st.markdown("### Sales by Payment Method" if lang == "en" else "### Mauzo kwa njia ya malipo")
-            pay_methods = pd.DataFrame(payment_methods_data).set_index("payment_method")[["total"]]
-            st.bar_chart(pay_methods)
+    money_left = total_sales - total_expenses - total_restocks
+    st.caption(t("report_all_time", lang))
+    top_left, top_right = st.columns(2)
+    bottom_left, bottom_right = st.columns(2)
+    top_left.metric(t("report_sales_total", lang), money(total_sales))
+    top_right.metric(t("report_stock_cost", lang), money(total_restocks))
+    bottom_left.metric(t("report_other_cost", lang), money(total_expenses))
+    bottom_right.metric(
+        t("report_cash_left", lang), money(money_left),
+        help=t("report_cash_help", lang),
+    )
+
+    if not (total_sales or total_expenses or total_restocks):
+        st.info(t("report_no_data", lang))
+    elif money_left >= 0:
+        st.success(t("report_cash_positive", lang, amount=money(money_left)))
     else:
-        st.info("Once you record sales, your charts and insights will appear here." if lang == "en" else "Ukirekodi mauzo, chati na takwimu zitaonekana hapa.")
-    if expenses_by_category:
-        st.markdown("### Expenses by category" if lang == "en" else "### Matumizi kwa makundi")
-        expdf = pd.DataFrame(expenses_by_category).set_index("category")[["amount"]]
-        st.bar_chart(expdf)
+        st.warning(t("report_cash_negative", lang, amount=money(abs(money_left))))
+
+    with st.expander(t("report_details", lang)):
+        st.metric(
+            t("report_profit", lang), money(total_profit),
+            help=t("report_profit_help", lang),
+        )
+
+        if payment_methods:
+            st.markdown(f"#### {t('report_payment', lang)}")
+            for method in payment_methods:
+                st.markdown(f"**{method['payment_method']}** — {money(method['total'])}")
+
+        if top_products:
+            st.markdown(f"#### {t('report_products', lang)}")
+            for product in top_products[:5]:
+                st.markdown(f"**{product['product_name']}** — {money(product['total'])}")
+
+        if expenses_by_category:
+            st.markdown(f"#### {t('report_expenses', lang)}")
+            for expense in expenses_by_category:
+                st.markdown(f"**{expense['category']}** — {money(expense['amount'])}")

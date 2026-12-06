@@ -2,7 +2,7 @@
   "id": "../../../",
   "name": "Biashara Manager",
   "short_name": "Biashara",
-  "start_url": "../../../",
+  "start_url": "../../../?embed=true&embed_options=dark_theme&embed_options=hide_loading_screen",
   "scope": "../../../",
   "display": "standalone",
   "background_color": "#111813",

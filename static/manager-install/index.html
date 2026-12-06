@@ -127,7 +127,10 @@
           "Opening your business manager…";
         document.getElementById("launch-help").hidden = true;
         document.getElementById("progress").hidden = false;
-        window.location.replace(new URL("../../../", window.location.href).href);
+        window.location.replace(new URL(
+          "../../../?embed=true&embed_options=dark_theme&embed_options=hide_loading_screen",
+          window.location.href
+        ).href);
       }
     </script>
   </body>
