@@ -60,8 +60,11 @@ st.html("""
   upsert('meta[name="apple-mobile-web-app-title"]', 'meta', {
     name: 'apple-mobile-web-app-title', content: 'Biashara'
   });
+  upsert('meta[name="apple-mobile-web-app-status-bar-style"]', 'meta', {
+    name: 'apple-mobile-web-app-status-bar-style', content: 'black'
+  });
   upsert('meta[name="theme-color"]', 'meta', {
-    name: 'theme-color', content: '#16764a'
+    name: 'theme-color', content: '#111813'
   });
 
   // Community Cloud adds creator and Streamlit links outside the app frame.
