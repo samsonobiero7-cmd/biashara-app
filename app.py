@@ -1,8 +1,10 @@
 import streamlit as st
 import pandas as pd
 from datetime import date
+from html import escape as html_escape
 import hashlib
 from pathlib import Path
+from urllib.parse import urlencode
 import psycopg
 import setup_biashara
 import operations
@@ -16,7 +18,7 @@ st.set_page_config(
     page_title="Biashara | Business Manager",
     page_icon="logo.png",
     layout="wide",
-    initial_sidebar_state="collapsed",
+    initial_sidebar_state="auto",
 )
 
 # ---------- Custom Mobile App Icon & PWA Manifest Links ----------
@@ -980,8 +982,17 @@ with st.sidebar:
         t("nav_restocks", lang): "Restocks",
         t("nav_daily", lang): "Daily records",
         t("nav_reports", lang): "Reports",
+        ("⋯ More" if lang == "en" else "⋯ Zaidi"): "More",
     }
     page_labels = {page_name: label for label, page_name in pages.items()}
+    page = st.radio(
+        "MENU",
+        list(page_labels),
+        format_func=lambda page_name: page_labels[page_name],
+        key="biashara_page",
+        bind="query-params",
+        label_visibility="collapsed",
+    )
     st.divider()
     st.download_button(
         "Download my data backup",
@@ -997,13 +1008,59 @@ with st.sidebar:
     )
     st.button("Sign out", on_click=st.logout, use_container_width=True)
 
-page = st.selectbox(
-    "Go to a service" if lang == "en" else "Nenda kwenye huduma",
-    list(page_labels),
-    format_func=lambda page_name: page_labels[page_name],
-    key="biashara_page",
-    bind="query-params",
+def page_url(page_name):
+    return "?" + urlencode({"biashara_page": page_labels[page_name]})
+
+
+mobile_nav_items = [
+    ("Overview", "🏠", "Home" if lang == "en" else "Nyumbani"),
+    ("Sales", "🛒", "Sales" if lang == "en" else "Mauzo"),
+    ("Products", "📦", "Stock" if lang == "en" else "Stoo"),
+    ("Expenses", "💸", "Expenses" if lang == "en" else "Matumizi"),
+    ("More", "•••", "More" if lang == "en" else "Zaidi"),
+]
+mobile_nav_links = "".join(
+    "<a class='biashara-mobile-nav__item{active}' href='{href}' "
+    "aria-label='{label}'{current}>"
+    "<span class='biashara-mobile-nav__icon' aria-hidden='true'>{icon}</span>"
+    "<span>{label}</span></a>".format(
+        active=" is-active" if page == page_name else "",
+        href=html_escape(page_url(page_name), quote=True),
+        label=html_escape(label),
+        current=" aria-current='page'" if page == page_name else "",
+        icon=html_escape(icon),
+    )
+    for page_name, icon, label in mobile_nav_items
 )
+st.html(f"""
+<style>
+.biashara-mobile-nav {{ display:none; }}
+@media (max-width: 640px) {{
+  .block-container {{ padding-bottom: calc(6rem + env(safe-area-inset-bottom)) !important; }}
+  .biashara-mobile-nav {{
+    display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:2px;
+    position:fixed; left:0; right:0; bottom:0; z-index:9999;
+    padding:8px 6px calc(8px + env(safe-area-inset-bottom));
+    background:var(--background-color,#fff);
+    border-top:1px solid rgba(128,128,128,.28);
+    box-shadow:0 -4px 18px rgba(0,0,0,.12);
+  }}
+  .biashara-mobile-nav__item {{
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:3px; min-height:44px; border-radius:10px; padding:4px 2px;
+    color:var(--text-color,#222); text-decoration:none; font-size:10px;
+    line-height:1.1; white-space:nowrap;
+  }}
+  .biashara-mobile-nav__icon {{ font-size:19px; line-height:1; }}
+  .biashara-mobile-nav__item.is-active {{
+    color:#0E763F; background:rgba(22,118,74,.10); font-weight:700;
+  }}
+}}
+</style>
+<nav class="biashara-mobile-nav" aria-label="Biashara navigation">
+  {mobile_nav_links}
+</nav>
+""")
 
 if not biz and page != "Businesses":
     st.warning(t("warn_no_biz", lang))
@@ -1038,6 +1095,19 @@ if page == "Overview":
     b.metric(t("todays_expenses", lang), money(overview["todays_expenses"]))
     c.metric(t("products_count", lang), len(products))
     d.metric(t("low_stock_items", lang), len(low_stock))
+    st.markdown("### Quick actions" if lang == "en" else "### Vitendo vya haraka")
+    quick_actions = [
+        ("Sales", "＋ Record a sale" if lang == "en" else "＋ Rekodi mauzo"),
+        ("Products", "📦 Products & stock" if lang == "en" else "📦 Bidhaa na stoo"),
+        ("Expenses", "＋ Add expense" if lang == "en" else "＋ Ongeza matumizi"),
+        ("Restocks", "＋ Restock stock" if lang == "en" else "＋ Ongeza stoo"),
+    ]
+    for row_start in range(0, len(quick_actions), 2):
+        quick_action_cols = st.columns(2)
+        for col, (page_name, label) in zip(
+            quick_action_cols, quick_actions[row_start:row_start + 2]
+        ):
+            col.link_button(label, page_url(page_name), use_container_width=True)
     st.write("")
     left, right = st.columns([1.4, 1], gap="large")
     with left:
@@ -1562,3 +1632,23 @@ elif page == "Reports":
         st.markdown("### Expenses by category" if lang == "en" else "### Matumizi kwa makundi")
         expdf = pd.DataFrame(expenses_by_category).set_index("category")[["amount"]]
         st.bar_chart(expdf)
+
+elif page == "More":
+    page_header(
+        "More tools" if lang == "en" else "Huduma zaidi",
+        "Other tools for this business." if lang == "en" else "Huduma nyingine za biashara hii.",
+    )
+    st.caption(
+        "Open the remaining business tools." if lang == "en"
+        else "Fungua huduma nyingine za biashara."
+    )
+    more_actions = [
+        ("Businesses", "🏪  My businesses" if lang == "en" else "🏪  Biashara zangu"),
+        ("Restocks", "📦  Supplier restocks" if lang == "en" else "📦  Kuongeza stoo"),
+        ("Daily records", "📅  Daily records" if lang == "en" else "📅  Rekodi za kila siku"),
+        ("Reports", "📊  Reports" if lang == "en" else "📊  Ripoti"),
+    ]
+    for row_start in range(0, len(more_actions), 2):
+        cols = st.columns(2)
+        for col, (page_name, label) in zip(cols, more_actions[row_start:row_start + 2]):
+            col.link_button(label, page_url(page_name), use_container_width=True)
