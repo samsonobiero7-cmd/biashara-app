@@ -964,14 +964,26 @@ elif page == "Businesses":
     with left:
         st.markdown(f"### {t('your_businesses', lang)}")
         if businesses:
-            df_biz = pd.DataFrame(businesses)[["business_id", "business_name", "business_type"]].rename(
-                columns={
-                    "business_id": "ID",
-                    "business_name": "Business Name" if lang == "en" else "Jina la Biashara",
-                    "business_type": "Sector" if lang == "en" else "Sekta"
-                }
+            st.caption(
+                "Open a business to manage its products, stock, and sales." if lang == "en"
+                else "Fungua biashara ili kudhibiti bidhaa, stoo na mauzo yake."
             )
-            st.dataframe(df_biz, use_container_width=True, hide_index=True)
+            for business in businesses:
+                with st.container(border=True):
+                    business_col, action_col = st.columns([3, 1])
+                    with business_col:
+                        st.markdown(f"**{business['business_name']}**")
+                        st.caption(business["business_type"])
+                    with action_col:
+                        if st.button(
+                            "Open" if lang == "en" else "Fungua",
+                            key=f"open_business_{business['business_id']}",
+                            type="primary",
+                            use_container_width=True,
+                        ):
+                            st.session_state.active_business = business["business_name"]
+                            st.session_state.biashara_page = "Products"
+                            st.rerun()
         else:
             st.info(t("no_biz_yet", lang))
     with right:
@@ -1091,6 +1103,10 @@ elif page == "Products":
 # ============================================================
 elif page == "Sales":
     page_header(t("sales_title", lang), t("sales_sub", lang))
+    st.info(
+        f"Recording sales for **{biz['business_name']}**. Choose another business in the sidebar to switch its products and sales." if lang == "en"
+        else f"Unarekodi mauzo ya **{biz['business_name']}**. Chagua biashara nyingine pembeni kubadilisha bidhaa na mauzo yake."
+    )
     products = get_business_products(biz["business_id"], owner_email)
     st.caption(
         "Offline sales save on this device. Open this page while online to keep its "
