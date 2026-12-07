@@ -1,6 +1,7 @@
 const DATABASE_NAME = "biashara-offline";
 const DATABASE_VERSION = 2;
 const THEME_STORAGE_KEY = "biashara-offline-theme-mode-v2";
+const OWNER_STORAGE_KEY = "biashara-offline-active-owner-v1";
 const catalogStoreName = "catalogs";
 const saleStoreName = "sales";
 const productStoreName = "products";
@@ -151,6 +152,14 @@ function initializeTheme() {
     ) {
       applyTheme(event.newValue);
     }
+    if (event.key === OWNER_STORAGE_KEY) {
+      loadCatalogs().catch((error) => {
+        document.getElementById("setup-message").hidden = false;
+        document.getElementById("loading-message").hidden = true;
+        document.getElementById("checkout").hidden = true;
+        document.getElementById("setup-error").textContent = error.message;
+      });
+    }
   });
 }
 
@@ -169,6 +178,10 @@ function productKey(product) {
 
 function normalizeProductSuggestion(value) {
   return value.trim().toLocaleLowerCase();
+}
+
+function savedCatalogKey(ownerEmail) {
+  return `biashara-offline-catalog:${String(ownerEmail || "").trim().toLowerCase()}`;
 }
 
 function cartItemProductKey(item) {
@@ -343,15 +356,20 @@ async function selectCatalog(key) {
     throw new Error("The saved business information could not be opened.");
   }
 
-  localStorage.setItem("biashara-offline-catalog", key);
+  localStorage.setItem(savedCatalogKey(activeCatalog.owner_email), key);
   renderProducts();
   renderCart();
   await renderPendingCount();
 }
 
 async function loadCatalogs() {
+  activeCatalog = null;
+  cart = [];
+  productsBySuggestion.clear();
+  document.getElementById("checkout").hidden = true;
+
   const database = await openDatabase();
-  let catalogs;
+  let storedCatalogs;
   let sales;
   let products;
   try {
@@ -359,7 +377,7 @@ async function loadCatalogs() {
       [catalogStoreName, saleStoreName, productStoreName],
       "readonly",
     );
-    [catalogs, sales, products] = await Promise.all([
+    [storedCatalogs, sales, products] = await Promise.all([
       requestResult(transaction.objectStore(catalogStoreName).getAll()),
       requestResult(transaction.objectStore(saleStoreName).getAll()),
       requestResult(transaction.objectStore(productStoreName).getAll()),
@@ -371,8 +389,17 @@ async function loadCatalogs() {
   const businessSelect = document.getElementById("business-select");
   const loading = document.getElementById("loading-message");
   businessSelect.replaceChildren();
+  const activeOwnerEmail = String(localStorage.getItem(OWNER_STORAGE_KEY) || "")
+    .trim()
+    .toLowerCase();
+  const catalogs = activeOwnerEmail
+    ? storedCatalogs.filter(
+        (catalog) => String(catalog.owner_email || "").trim().toLowerCase() === activeOwnerEmail,
+      )
+    : [];
 
   if (catalogs.length === 0) {
+    document.getElementById("setup-error").textContent = "";
     document.getElementById("setup-message").hidden = false;
     loading.hidden = true;
     return;
@@ -387,11 +414,11 @@ async function loadCatalogs() {
     businessSelect.append(option);
   });
 
-  const savedKey = localStorage.getItem("biashara-offline-catalog");
+  const savedKey = localStorage.getItem(savedCatalogKey(activeOwnerEmail));
   const selected = catalogs.find((catalog) => catalog.key === savedKey) || catalogs[0];
   businessSelect.value = selected.key;
   activeCatalog = selected;
-  localStorage.setItem("biashara-offline-catalog", selected.key);
+  localStorage.setItem(savedCatalogKey(activeOwnerEmail), selected.key);
   renderProducts();
   renderCart();
   await renderPendingCount(sales, products);

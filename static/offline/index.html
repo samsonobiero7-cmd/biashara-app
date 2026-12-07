@@ -6,9 +6,9 @@
     <meta name="theme-color" content="#111813">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="Biashara Sales">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
     <meta name="description" content="Record business sales offline and sync them later.">
-    <link rel="manifest" href="./manifest.json?v=15">
+    <link rel="manifest" href="./manifest.json?v=16">
     <script>
       (() => {
         try {
@@ -21,7 +21,7 @@
     </script>
     <link rel="icon" href="../icon-192.png">
     <link rel="apple-touch-icon" href="../apple-touch-icon.png">
-    <link rel="stylesheet" href="./styles.css?v=15">
+    <link rel="stylesheet" href="./styles.css?v=16">
     <title>Offline sales | Biashara</title>
   </head>
   <body>
@@ -45,9 +45,9 @@
       <section id="setup-message" class="card" hidden>
         <h2>Set up offline sales once</h2>
         <p>
-          While online, sign in and open Biashara Manager's Sales page once on this browser
-          to save your product list. After that, record offline sales here without returning
-          to Manager between sales. When you're back online, open the Sales page to sync them.
+          Sign in to Biashara Manager with the Google account you want to use on this device,
+          then open the Sales page once while online. This checkout only displays products
+          saved for that account. When you're back online, open the Sales page to sync sales.
         </p>
         <p id="setup-error" class="message" aria-live="polite"></p>
         <a class="button" href="../../../">Open Biashara Manager</a>
@@ -125,6 +125,6 @@
         </div>
       </section>
     </main>
-    <script src="./app.js?v=15" defer></script>
+    <script src="./app.js?v=16" defer></script>
   </body>
 </html>

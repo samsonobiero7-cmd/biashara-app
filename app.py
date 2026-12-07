@@ -131,7 +131,7 @@ st.html("""
     name: 'apple-mobile-web-app-title', content: 'Biashara'
   });
   upsert('meta[name="apple-mobile-web-app-status-bar-style"]', 'meta', {
-    name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent'
+    name: 'apple-mobile-web-app-status-bar-style', content: 'black'
   });
   upsert('meta[name="theme-color"]', 'meta', {
     name: 'theme-color', content: '#111813'
@@ -286,6 +286,23 @@ div[data-testid="stDataFrame"] { border-radius:12px; }
 footer { display:none !important; }
 @media (max-width: 640px) {
   html, body, [data-testid="stAppViewContainer"] { overflow-x:hidden; }
+  [data-testid="stSidebarCollapseButton"] {
+    min-width:48px !important; min-height:48px !important;
+    margin-top:calc(10px + env(safe-area-inset-top, 0px)) !important;
+    z-index:1001 !important;
+  }
+  [data-testid="stSidebarCollapsedControl"] {
+    top:calc(10px + env(safe-area-inset-top, 0px)) !important;
+    z-index:1001 !important;
+  }
+  [data-testid="stSidebarCollapsedControl"] button {
+    min-width:48px !important; min-height:48px !important;
+    border-radius:12px !important;
+  }
+  [data-testid="stHeader"] {
+    background:var(--biz-bg) !important;
+    padding-top:env(safe-area-inset-top, 0px) !important;
+  }
   [data-testid="stSidebar"] [data-testid="stRadio"] label {
     min-height:48px; padding:8px 10px; box-sizing:border-box;
     align-items:center; font-size:1rem;
@@ -601,6 +618,25 @@ def require_signed_in_owner():
 
 
 owner_email = require_signed_in_owner()
+account_name = str(st.user.get("given_name") or st.user.get("name") or "").strip()
+account_first_name = account_name.split()[0] if account_name else "there"
+
+# Keep this device's offline checkout scoped to the Google account currently
+# signed into Manager. Switching accounts hides the previous user's catalog.
+st.html(f"""
+<script>
+(() => {{
+  const ownerKey = 'biashara-offline-active-owner-v1';
+  try {{ localStorage.setItem(ownerKey, {json.dumps(owner_email)}); }} catch (_) {{}}
+  document.addEventListener('click', (event) => {{
+    const button = event.target.closest('button');
+    if (button && /Switch Google account|Badili akaunti ya Google/.test(button.textContent)) {{
+      try {{ localStorage.removeItem(ownerKey); }} catch (_) {{}}
+    }}
+  }}, true);
+}})();
+</script>
+""", unsafe_allow_javascript=True)
 
 
 @st.cache_resource
@@ -1347,9 +1383,14 @@ with st.sidebar:
         "./app/static/manager-install/index.html",
         width="stretch",
     )
-    st.button("Sign out", on_click=st.logout, use_container_width=True)
+    st.caption(f"Signed in as {owner_email}")
+    st.button(
+        "Switch Google account" if lang == "en" else "Badili akaunti ya Google",
+        on_click=st.logout,
+        use_container_width=True,
+    )
 
-if not biz and page != "Businesses":
+if not biz and page not in ("Businesses", "Overview"):
     st.warning(t("warn_no_biz", lang))
     st.stop()
 
@@ -1376,7 +1417,33 @@ def page_header(title, subtitle):
 # 1. OVERVIEW
 # ============================================================
 if page == "Overview":
-    page_header(t("overview_title", lang), t("overview_sub", lang, biz=biz["business_name"]))
+    greeting = (
+        f"Hello, {account_first_name} 👋" if lang == "en"
+        else f"Habari, {account_first_name} 👋"
+    )
+    if not biz:
+        welcome = (
+            "Welcome to Biashara. Add your first business to get started."
+            if lang == "en"
+            else "Karibu Biashara. Ongeza biashara yako ya kwanza ili kuanza."
+        )
+        page_header(greeting, welcome)
+        a, b, c, d = st.columns(4)
+        a.metric(t("todays_sales", lang), money(0))
+        b.metric(t("todays_expenses", lang), money(0))
+        c.metric(t("products_count", lang), 0)
+        d.metric(t("low_stock_items", lang), 0)
+        st.info(t("add_first_biz", lang))
+        st.button(
+            t("add_a_biz", lang),
+            key="overview_add_first_business",
+            type="primary",
+            on_click=navigate_to_page,
+            args=("Businesses",),
+        )
+        st.stop()
+
+    page_header(greeting, t("overview_sub", lang, biz=biz["business_name"]))
     overview = get_business_overview_data(
         biz["business_id"], owner_email, date.today()
     )
