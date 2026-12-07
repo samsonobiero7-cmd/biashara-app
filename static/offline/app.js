@@ -116,6 +116,9 @@ function applyTheme(mode) {
   const isDark = mode === "dark";
   document.documentElement.dataset.theme = isDark ? "dark" : "light";
 
+  const logo = document.getElementById("biashara-offline-logo");
+  if (logo) logo.src = isDark ? "../logo.png" : "../icon-192.png";
+
   const toggle = document.getElementById("theme-toggle");
   toggle.textContent = isDark ? "Light mode" : "Dark mode";
   toggle.setAttribute("aria-label", isDark ? "Switch to light mode" : "Switch to dark mode");

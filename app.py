@@ -186,6 +186,21 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {
 [data-testid="stSidebar"], [data-testid="stSidebarContent"] {
   background-color:var(--biz-panel) !important; color:var(--biz-text) !important;
 }
+[data-testid="stSidebarCollapsedControl"] button,
+[data-testid="stSidebarCollapseButton"] button,
+[data-testid="stSidebar"] button[aria-label*="Collapse sidebar"],
+[data-testid="stSidebar"] button[aria-label*="Expand sidebar"] {
+  color:var(--biz-text) !important;
+  opacity:1 !important;
+}
+[data-testid="stSidebarCollapsedControl"] button svg,
+[data-testid="stSidebarCollapseButton"] button svg,
+[data-testid="stSidebar"] button[aria-label*="Collapse sidebar"] svg,
+[data-testid="stSidebar"] button[aria-label*="Expand sidebar"] svg {
+  color:var(--biz-text) !important;
+  stroke:currentColor !important;
+  opacity:1 !important;
+}
 [data-testid="stSidebarContent"] {
   overflow-y:auto !important; -webkit-overflow-scrolling:touch;
   overscroll-behavior-y:contain; scrollbar-width:thin;
