@@ -307,13 +307,29 @@ div[data-testid="stDataFrame"] { border-radius:12px; }
 }
 footer { display:none !important; }
 @media (max-width: 640px) {
-  html, body, [data-testid="stAppViewContainer"] { overflow-x:hidden; }
-  [data-testid="stSidebar"] {
+  html, body, [data-testid="stAppViewContainer"] {
+    width:100%; max-width:100%; overflow-x:hidden;
+  }
+  [data-testid="stMain"] { min-width:0 !important; }
+  [data-testid="stSidebar"][aria-expanded="true"] {
     width:min(86vw, 320px) !important;
     min-width:min(86vw, 320px) !important;
     max-width:320px !important;
     height:100vh !important;
     height:100dvh !important;
+  }
+  /* A collapsed sidebar must not leave a narrow panel over the page edge. */
+  [data-testid="stSidebar"][aria-expanded="false"] {
+    width:0 !important;
+    min-width:0 !important;
+    max-width:0 !important;
+    flex-basis:0 !important;
+    overflow:hidden !important;
+  }
+  .block-container {
+    width:100%; min-width:0; box-sizing:border-box;
+    padding-left:max(1rem, env(safe-area-inset-left, 0px));
+    padding-right:max(1rem, env(safe-area-inset-right, 0px));
   }
   [data-testid="stSidebarContent"] {
     max-height:100vh !important;
