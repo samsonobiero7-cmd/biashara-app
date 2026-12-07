@@ -83,6 +83,7 @@ def render_theme_control(language):
           root.style.colorScheme = palette.color_scheme;
           const themeMeta = document.querySelector('meta[name="theme-color"]');
           if (themeMeta) themeMeta.setAttribute('content', palette.background);
+          try { localStorage.setItem('biashara-offline-theme-mode-v2', palette.color_scheme === 'light' ? 'light' : 'dark'); } catch (_) {}
         }})();
         </script>""",
         unsafe_allow_javascript=True,
@@ -185,6 +186,31 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {
 [data-testid="stSidebar"], [data-testid="stSidebarContent"] {
   background-color:var(--biz-panel) !important; color:var(--biz-text) !important;
 }
+[data-testid="stSidebarContent"] {
+  overflow-y:auto !important; -webkit-overflow-scrolling:touch;
+  overscroll-behavior-y:contain; scrollbar-width:thin;
+}
+[data-testid="stSidebar"] [data-testid="stWidgetLabel"],
+[data-testid="stSidebar"] [data-testid="stWidgetLabel"] *,
+[data-testid="stSidebar"] [data-testid="stRadio"] label,
+[data-testid="stSidebar"] [data-testid="stRadio"] label *,
+[data-testid="stSidebar"] [data-testid="stSelectbox"] label,
+[data-testid="stSidebar"] [data-testid="stSelectbox"] label * {
+  color:var(--biz-text) !important;
+}
+[data-testid="stSidebar"] [data-testid="stSelectbox"] [data-baseweb="select"] > div {
+  background:var(--biz-panel) !important; color:var(--biz-text) !important;
+  border-color:var(--biz-border) !important;
+}
+[data-testid="stSidebar"] [data-testid="stSelectbox"] [data-baseweb="select"] *,
+[data-baseweb="popover"] [role="listbox"] [role="option"] {
+  color:var(--biz-text) !important;
+}
+.st-key-biashara_gesture_controls {
+  position:fixed !important; left:-10000px !important; top:0 !important;
+  width:1px !important; height:1px !important; overflow:hidden !important;
+  opacity:0 !important; pointer-events:none !important;
+}
 [data-testid="stHeader"] { background-color:var(--biz-bg) !important; }
 .block-container { padding-top:1.5rem; padding-bottom:3rem; max-width:1500px; }
 div[data-testid="stMetric"] {
@@ -248,6 +274,42 @@ footer { display:none !important; }
 }
 </style>
 """, unsafe_allow_html=True)
+
+st.html("""
+<script>
+(() => {
+  if (window.__biasharaEdgeGesturesInstalled) return;
+  window.__biasharaEdgeGesturesInstalled = true;
+  let start = null;
+  const ignored = 'input,textarea,select,button,a,[contenteditable="true"],[role="slider"]';
+  const trigger = (label) => {
+    const button = [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === label);
+    button?.click();
+  };
+  document.addEventListener('touchstart', (event) => {
+    if (event.touches.length !== 1) { start = null; return; }
+    const touch = event.touches[0];
+    start = { x: touch.clientX, y: touch.clientY, target: event.target, width: window.innerWidth };
+  }, { passive: true, capture: true });
+  document.addEventListener('touchend', (event) => {
+    if (!start || event.changedTouches.length !== 1) { start = null; return; }
+    const end = event.changedTouches[0], began = start;
+    const dx = end.clientX - began.x, dy = end.clientY - began.y;
+    start = null;
+    if (Math.abs(dx) < 72 || Math.abs(dx) < Math.abs(dy) * 1.3 || began.target.closest(ignored)) return;
+    const sidebar = document.querySelector('[data-testid="stSidebar"]');
+    const sidebarOpen = sidebar && getComputedStyle(sidebar).transform === 'matrix(1, 0, 0, 1, 0, 0)';
+    if (began.x <= 26 && dx > 0) trigger('__biashara_swipe_back__');
+    else if (began.x >= began.width - 26 && dx < 0) trigger('__biashara_swipe_forward__');
+    else if (!sidebarOpen && began.x >= 26 && began.x <= 110 && dx > 0) {
+      document.querySelector('[data-testid="stSidebarCollapsedControl"] button')?.click();
+    } else if (sidebarOpen && began.target.closest('[data-testid="stSidebar"]') && dx < 0) {
+      sidebar.querySelector('button[aria-label*="Collapse"]')?.click();
+    }
+  }, { passive: true, capture: true });
+})();
+</script>
+""", unsafe_allow_javascript=True)
 
 # ---------- Bilingual Translation Helper ----------
 UI_STRINGS = {
@@ -1175,6 +1237,7 @@ with st.sidebar:
             if not history or history[-1] != current_page:
                 history.append(current_page)
             del history[:-20]
+            st.session_state.setdefault("_biashara_forward_history", []).clear()
         st.session_state["biashara_page"] = page_name
         st.session_state["_biashara_last_page"] = page_name
 
@@ -1183,7 +1246,21 @@ with st.sidebar:
 
     def go_back():
         history = st.session_state.setdefault("_biashara_page_history", [])
+        current_page = st.session_state.get("biashara_page", "Overview")
+        forward = st.session_state.setdefault("_biashara_forward_history", [])
+        if current_page != (history[-1] if history else "Overview"):
+            forward.append(current_page)
         page_name = history.pop() if history else "Overview"
+        st.session_state["biashara_page"] = page_name
+        st.session_state["_biashara_last_page"] = page_name
+
+    def go_forward():
+        forward = st.session_state.setdefault("_biashara_forward_history", [])
+        if not forward:
+            return
+        current_page = st.session_state.get("biashara_page", "Overview")
+        st.session_state.setdefault("_biashara_page_history", []).append(current_page)
+        page_name = forward.pop()
         st.session_state["biashara_page"] = page_name
         st.session_state["_biashara_last_page"] = page_name
 
@@ -1230,7 +1307,11 @@ with st.sidebar:
         if not history or history[-1] != last_page:
             history.append(last_page)
         del history[:-20]
+        st.session_state.setdefault("_biashara_forward_history", []).clear()
         st.session_state["_biashara_last_page"] = page
+    with st.container(key="biashara_gesture_controls"):
+        st.button("__biashara_swipe_back__", on_click=go_back, key="gesture_back")
+        st.button("__biashara_swipe_forward__", on_click=go_forward, key="gesture_forward")
     st.divider()
     st.download_button(
         "Download my data backup",
