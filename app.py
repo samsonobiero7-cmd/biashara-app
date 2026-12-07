@@ -299,8 +299,8 @@ st.html("""
     if (Math.abs(dx) < 72 || Math.abs(dx) < Math.abs(dy) * 1.3 || began.target.closest(ignored)) return;
     const sidebar = document.querySelector('[data-testid="stSidebar"]');
     const sidebarOpen = sidebar && getComputedStyle(sidebar).transform === 'matrix(1, 0, 0, 1, 0, 0)';
-    if (began.x <= 26 && dx > 0) trigger('__biashara_swipe_back__');
-    else if (began.x >= began.width - 26 && dx < 0) trigger('__biashara_swipe_forward__');
+    if (began.x <= 26 && dx > 0) trigger('BIASHARASWIPEBACK');
+    else if (began.x >= began.width - 26 && dx < 0) trigger('BIASHARASWIPEFORWARD');
     else if (!sidebarOpen && began.x >= 26 && began.x <= 110 && dx > 0) {
       document.querySelector('[data-testid="stSidebarCollapsedControl"] button')?.click();
     } else if (sidebarOpen && began.target.closest('[data-testid="stSidebar"]') && dx < 0) {
@@ -1310,8 +1310,8 @@ with st.sidebar:
         st.session_state.setdefault("_biashara_forward_history", []).clear()
         st.session_state["_biashara_last_page"] = page
     with st.container(key="biashara_gesture_controls"):
-        st.button("__biashara_swipe_back__", on_click=go_back, key="gesture_back")
-        st.button("__biashara_swipe_forward__", on_click=go_forward, key="gesture_forward")
+        st.button("BIASHARASWIPEBACK", on_click=go_back, key="gesture_back")
+        st.button("BIASHARASWIPEFORWARD", on_click=go_forward, key="gesture_forward")
     st.divider()
     st.download_button(
         "Download my data backup",
