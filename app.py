@@ -83,7 +83,7 @@ def render_theme_control(language):
           root.style.colorScheme = palette.color_scheme;
           const themeMeta = document.querySelector('meta[name="theme-color"]');
           if (themeMeta) themeMeta.setAttribute('content', palette.background);
-          try { localStorage.setItem('biashara-offline-theme-mode-v2', palette.color_scheme === 'light' ? 'light' : 'dark'); } catch (_) {}
+          try {{ localStorage.setItem('biashara-offline-theme-mode-v2', palette.color_scheme === 'light' ? 'light' : 'dark'); }} catch (_) {{}}
         }})();
         </script>""",
         unsafe_allow_javascript=True,
