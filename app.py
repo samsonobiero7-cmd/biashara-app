@@ -83,6 +83,23 @@ def render_theme_control(language):
           root.style.colorScheme = palette.color_scheme;
           const themeMeta = document.querySelector('meta[name="theme-color"]');
           if (themeMeta) themeMeta.setAttribute('content', palette.background);
+          try {{
+            const host = window.parent.document;
+            host.documentElement.style.backgroundColor = palette.background;
+            host.documentElement.style.colorScheme = palette.color_scheme;
+            if (host.body) host.body.style.backgroundColor = palette.background;
+            let hostStyle = host.getElementById('biashara-host-theme');
+            if (!hostStyle) {{
+              hostStyle = host.createElement('style');
+              hostStyle.id = 'biashara-host-theme';
+              host.head.appendChild(hostStyle);
+            }}
+            hostStyle.textContent = `html,body,#root,.stApp,[data-testid="stApp"],[data-testid="stAppViewContainer"]{{background-color:${{palette.background}}!important;color-scheme:${{palette.color_scheme}}!important}}`;
+            const hostThemeMeta = host.head.querySelector('meta[name="theme-color"]');
+            if (hostThemeMeta) hostThemeMeta.setAttribute('content', palette.background);
+            const statusMeta = host.head.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+            if (statusMeta) statusMeta.setAttribute('content', palette.color_scheme === 'light' ? 'default' : 'black');
+          }} catch (_) {{}}
           try {{ localStorage.setItem('biashara-offline-theme-mode-v2', palette.color_scheme === 'light' ? 'light' : 'dark'); }} catch (_) {{}}
         }})();
         </script>""",
@@ -109,20 +126,31 @@ st.html("""
     }
   };
   const appStaticUrl = (file) => new URL(`app/static/${file}`, window.location.href).href;
+  let isLightTheme = false;
+  try { isLightTheme = localStorage.getItem('biashara-offline-theme-mode-v2') === 'light'; } catch (_) {}
+  const hostBackground = isLightTheme ? '#f5f8f6' : '#111813';
+  const hostColorScheme = isLightTheme ? 'light' : 'dark';
+  hostDocument.documentElement.style.backgroundColor = hostBackground;
+  hostDocument.documentElement.style.colorScheme = hostColorScheme;
+  if (hostDocument.body) hostDocument.body.style.backgroundColor = hostBackground;
+  const hostThemeStyle = hostDocument.createElement('style');
+  hostThemeStyle.id = 'biashara-host-theme';
+  hostThemeStyle.textContent = `html,body,#root,.stApp,[data-testid="stApp"],[data-testid="stAppViewContainer"]{background-color:${hostBackground}!important;color-scheme:${hostColorScheme}!important}`;
+  if (!hostDocument.getElementById(hostThemeStyle.id)) hostDocument.head.appendChild(hostThemeStyle);
 
   upsert('meta[name="viewport"]', 'meta', {
     name: 'viewport',
     content: 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
   });
   upsert('link[rel="manifest"]', 'link', {
-    rel: 'manifest', href: appStaticUrl('manifest.json?v=6')
+    rel: 'manifest', href: appStaticUrl('manifest.json?v=7')
   });
   upsert('link[rel="icon"]', 'link', {
-    rel: 'icon', type: 'image/png', href: appStaticUrl('icon-192.png?v=6')
+    rel: 'icon', type: 'image/png', href: appStaticUrl('icon-192.png?v=7')
   });
   upsert('link[rel="apple-touch-icon"]', 'link', {
     rel: 'apple-touch-icon', sizes: '180x180',
-    href: appStaticUrl('apple-touch-icon.png?v=6')
+    href: appStaticUrl('apple-touch-icon.png?v=7')
   });
   upsert('meta[name="apple-mobile-web-app-capable"]', 'meta', {
     name: 'apple-mobile-web-app-capable', content: 'yes'
@@ -131,10 +159,11 @@ st.html("""
     name: 'apple-mobile-web-app-title', content: 'Biashara'
   });
   upsert('meta[name="apple-mobile-web-app-status-bar-style"]', 'meta', {
-    name: 'apple-mobile-web-app-status-bar-style', content: 'black'
+    name: 'apple-mobile-web-app-status-bar-style',
+    content: isLightTheme ? 'default' : 'black'
   });
   upsert('meta[name="theme-color"]', 'meta', {
-    name: 'theme-color', content: '#111813'
+    name: 'theme-color', content: hostBackground
   });
 
   // Community Cloud adds creator and Streamlit links outside the app frame.
@@ -186,8 +215,6 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {
 [data-testid="stSidebar"], [data-testid="stSidebarContent"] {
   background-color:var(--biz-panel) !important; color:var(--biz-text) !important;
 }
-[data-testid="stSidebarCollapsedControl"],
-[data-testid="stSidebarCollapseButton"],
 [data-testid="stSidebarCollapsedControl"] button,
 [data-testid="stSidebarCollapseButton"] button,
 [data-testid="stSidebar"] button[aria-label*="Collapse sidebar"],
@@ -195,18 +222,13 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {
   color:var(--biz-text) !important;
   opacity:1 !important;
 }
-[data-testid="stSidebarCollapsedControl"] svg,
-[data-testid="stSidebarCollapseButton"] svg,
+[data-testid="stSidebarCollapsedControl"] button svg,
+[data-testid="stSidebarCollapseButton"] button svg,
 [data-testid="stSidebar"] button[aria-label*="Collapse sidebar"] svg,
 [data-testid="stSidebar"] button[aria-label*="Expand sidebar"] svg {
   color:var(--biz-text) !important;
   stroke:currentColor !important;
   opacity:1 !important;
-}
-[data-testid="stSidebarCollapseButton"] [data-testid="stIconMaterial"],
-[data-testid="stSidebarCollapsedControl"] [data-testid="stIconMaterial"] {
-  color:var(--biz-text) !important;
-  -webkit-text-fill-color:var(--biz-text) !important;
 }
 [data-testid="stSidebarContent"] {
   overflow-y:auto !important; -webkit-overflow-scrolling:touch;
@@ -286,17 +308,30 @@ div[data-testid="stDataFrame"] { border-radius:12px; }
 footer { display:none !important; }
 @media (max-width: 640px) {
   html, body, [data-testid="stAppViewContainer"] { overflow-x:hidden; }
+  [data-testid="stSidebar"] {
+    width:min(86vw, 320px) !important;
+    min-width:min(86vw, 320px) !important;
+    max-width:320px !important;
+    height:100vh !important;
+    height:100dvh !important;
+  }
+  [data-testid="stSidebarContent"] {
+    max-height:100vh !important;
+    max-height:100dvh !important;
+    padding-top:max(12px, env(safe-area-inset-top, 0px)) !important;
+    padding-bottom:max(16px, env(safe-area-inset-bottom, 0px)) !important;
+  }
   [data-testid="stSidebarCollapseButton"] {
     min-width:48px !important; min-height:48px !important;
-    margin-top:calc(10px + env(safe-area-inset-top, 0px)) !important;
+    margin-top:calc(14px + env(safe-area-inset-top, 0px)) !important;
     z-index:1001 !important;
   }
   [data-testid="stSidebarCollapsedControl"] {
-    top:calc(10px + env(safe-area-inset-top, 0px)) !important;
+    top:calc(14px + env(safe-area-inset-top, 0px)) !important;
     z-index:1001 !important;
   }
   [data-testid="stSidebarCollapsedControl"] button {
-    min-width:48px !important; min-height:48px !important;
+    min-width:52px !important; min-height:52px !important;
     border-radius:12px !important;
   }
   [data-testid="stHeader"] {
@@ -620,20 +655,46 @@ def require_signed_in_owner():
 owner_email = require_signed_in_owner()
 account_name = str(st.user.get("given_name") or st.user.get("name") or "").strip()
 account_first_name = account_name.split()[0] if account_name else "there"
+offline_deletions = {
+    "businesses": st.session_state.pop("_biashara_offline_removed_businesses", []),
+    "products": st.session_state.pop("_biashara_offline_removed_products", []),
+}
 
-# Keep this device's offline checkout scoped to the Google account currently
-# signed into Manager. Switching accounts hides the previous user's catalog.
 st.html(f"""
 <script>
 (() => {{
   const ownerKey = 'biashara-offline-active-owner-v1';
-  try {{ localStorage.setItem(ownerKey, {json.dumps(owner_email)}); }} catch (_) {{}}
-  document.addEventListener('click', (event) => {{
-    const button = event.target.closest('button');
-    if (button && /Switch Google account|Badili akaunti ya Google/.test(button.textContent)) {{
-      try {{ localStorage.removeItem(ownerKey); }} catch (_) {{}}
-    }}
-  }}, true);
+  const removals = {json.dumps(offline_deletions)};
+  let hostWindow = window;
+  try {{ hostWindow = window.parent; }} catch (_) {{}}
+  try {{ hostWindow.localStorage.setItem(ownerKey, {json.dumps(owner_email)}); }} catch (_) {{}}
+  for (const item of removals.businesses) {{
+    if (item.owner_email !== {json.dumps(owner_email)}) continue;
+    const key = 'biashara-offline-hidden-businesses-v1:' + item.owner_email.toLowerCase();
+    try {{
+      const hidden = new Set(JSON.parse(hostWindow.localStorage.getItem(key) || '[]').map(Number));
+      hidden.add(Number(item.business_id));
+      hostWindow.localStorage.setItem(key, JSON.stringify([...hidden]));
+    }} catch (_) {{}}
+  }}
+  for (const item of removals.products) {{
+    if (item.owner_email !== {json.dumps(owner_email)}) continue;
+    const key = 'biashara-offline-hidden-products-v1:' + item.owner_email.toLowerCase() + ':' + item.business_id;
+    try {{
+      const hidden = new Set(JSON.parse(hostWindow.localStorage.getItem(key) || '[]').map(Number));
+      hidden.add(Number(item.product_id));
+      hostWindow.localStorage.setItem(key, JSON.stringify([...hidden]));
+    }} catch (_) {{}}
+  }}
+  if (!hostWindow.__biasharaOwnerListenerInstalled) {{
+    hostWindow.__biasharaOwnerListenerInstalled = true;
+    hostWindow.document.addEventListener('click', (event) => {{
+      const button = event.target.closest('button');
+      if (button && /Switch or add Google account|Switch Google account|Badili akaunti ya Google/.test(button.textContent)) {{
+        try {{ hostWindow.localStorage.removeItem(ownerKey); }} catch (_) {{}}
+      }}
+    }}, true);
+  }}
 }})();
 </script>
 """, unsafe_allow_javascript=True)
@@ -1265,6 +1326,9 @@ with st.sidebar:
     if businesses:
         biz_map = {b["business_name"]: b for b in businesses}
         names = list(biz_map.keys())
+        if st.session_state.get("business_selector") not in names:
+            active_name = st.session_state.get("active_business")
+            st.session_state["business_selector"] = active_name if active_name in names else names[0]
         default_idx = names.index(st.session_state["active_business"]) if st.session_state.get("active_business") in names else 0
         chosen_name = st.selectbox(
             t("current_biz", lang), names, index=default_idx,
@@ -1384,9 +1448,16 @@ with st.sidebar:
         width="stretch",
     )
     st.caption(f"Signed in as {owner_email}")
+    st.caption(
+        "Google will show accounts already on this phone. Choose one, or tap "
+        "'Use another account' to add a different Google account."
+        if lang == "en"
+        else "Google itaonyesha akaunti zilizopo kwenye simu hii. Chagua moja, au gusa "
+        "'Tumia akaunti nyingine' kuongeza akaunti tofauti."
+    )
     st.button(
-        "Switch Google account" if lang == "en" else "Badili akaunti ya Google",
-        on_click=st.logout,
+        "Switch or add Google account" if lang == "en" else "Badili au ongeza akaunti ya Google",
+        on_click=st.login,
         use_container_width=True,
     )
 
@@ -1433,7 +1504,6 @@ if page == "Overview":
         b.metric(t("todays_expenses", lang), money(0))
         c.metric(t("products_count", lang), 0)
         d.metric(t("low_stock_items", lang), 0)
-        st.info(t("add_first_biz", lang))
         st.button(
             t("add_a_biz", lang),
             key="overview_add_first_business",
@@ -1527,6 +1597,43 @@ elif page == "Businesses":
                             on_click=open_business,
                             args=(business["business_name"],),
                         )
+                with st.expander(
+                    f"Delete {business['business_name']}" if lang == "en" else f"Futa {business['business_name']}",
+                    expanded=False,
+                ):
+                    st.error(
+                        "This permanently deletes the business, products, sales, expenses, and restock history. Any unsynced offline sales for it will no longer sync."
+                        if lang == "en"
+                        else "Hii itafuta kabisa biashara, bidhaa, mauzo, matumizi na historia ya stoo. Mauzo ambayo hayajasawazishwa kutoka nje ya mtandao hayataweza kusawazishwa."
+                    )
+                    with st.form(f"delete_business_form_{business['business_id']}"):
+                        typed_business_name = st.text_input(
+                            "Type this business name to confirm" if lang == "en" else "Andika jina hili la biashara kuthibitisha",
+                            key=f"delete_business_name_{business['business_id']}",
+                        )
+                        delete_business_clicked = st.form_submit_button(
+                            "Permanently delete business" if lang == "en" else "Futa biashara kabisa",
+                            type="secondary",
+                            use_container_width=True,
+                        )
+                    if delete_business_clicked:
+                        if typed_business_name.strip().casefold() != business["business_name"].strip().casefold():
+                            st.error("The name does not match." if lang == "en" else "Jina uliloandika halilingani.")
+                        else:
+                            st.session_state.setdefault("_biashara_offline_removed_businesses", []).append(
+                                {"owner_email": owner_email, "business_id": business["business_id"]}
+                            )
+                            operations.delete_business(business["business_id"], owner_email)
+                            get_all_businesses.clear()
+                            get_business_products.clear()
+                            remaining = [item for item in businesses if item["business_id"] != business["business_id"]]
+                            st.session_state.active_business = remaining[0]["business_name"] if remaining else ""
+                            st.session_state.business_delete_notice = (
+                                f"{business['business_name']} and its records have been deleted."
+                                if lang == "en"
+                                else f"{business['business_name']} na rekodi zake zimefutwa."
+                            )
+                            st.rerun()
         else:
             st.info(t("no_biz_yet", lang))
     with right:
@@ -1546,6 +1653,8 @@ elif page == "Businesses":
                 on_click=add_business,
             )
     st.caption(t("biz_caption", lang))
+    if st.session_state.get("business_delete_notice"):
+        st.success(st.session_state.pop("business_delete_notice"))
 
 # ============================================================
 # 3. PRODUCTS & STOCK
@@ -1573,8 +1682,56 @@ elif page == "Products":
                 "reorder_level": "Alert below" if lang == "en" else "Tahadhari chini ya"
             })
             st.dataframe(df, use_container_width=True, hide_index=True)
+            with st.expander("Delete a product" if lang == "en" else "Futa bidhaa"):
+                st.warning(
+                    "Products already used in sales or restocks are protected so their history stays complete. Sync any offline sales before deleting a product."
+                    if lang == "en"
+                    else "Bidhaa zilizotumika kwenye mauzo au kuongeza stoo zinalindwa ili historia ibaki kamili. Sawazisha mauzo ya nje ya mtandao kabla ya kufuta bidhaa."
+                )
+                products_by_id = {int(item["product_id"]): item for item in products}
+                with st.form(f"delete_product_form_{biz['business_id']}"):
+                    selected_product_id = st.selectbox(
+                        "Product" if lang == "en" else "Bidhaa",
+                        list(products_by_id),
+                        format_func=lambda product_id: products_by_id[product_id]["product_name"],
+                        key=f"delete_product_select_{biz['business_id']}",
+                    )
+                    typed_product_name = st.text_input(
+                        "Type the product name to confirm" if lang == "en" else "Andika jina la bidhaa kuthibitisha",
+                        key=f"delete_product_name_{biz['business_id']}",
+                    )
+                    delete_product_clicked = st.form_submit_button(
+                        "Delete product" if lang == "en" else "Futa bidhaa",
+                        use_container_width=True,
+                    )
+                if delete_product_clicked:
+                    chosen_product = products_by_id[selected_product_id]
+                    if typed_product_name.strip().casefold() != chosen_product["product_name"].strip().casefold():
+                        st.error("The name does not match." if lang == "en" else "Jina uliloandika halilingani.")
+                    else:
+                        try:
+                            operations.delete_product(biz["business_id"], selected_product_id, owner_email)
+                        except ValueError as error:
+                            st.error(str(error))
+                        else:
+                            get_business_products.clear()
+                            st.session_state.setdefault("_biashara_offline_removed_products", []).append(
+                                {
+                                    "owner_email": owner_email,
+                                    "business_id": biz["business_id"],
+                                    "product_id": selected_product_id,
+                                }
+                            )
+                            st.session_state.product_delete_notice = (
+                                f"{chosen_product['product_name']} has been deleted."
+                                if lang == "en"
+                                else f"{chosen_product['product_name']} imefutwa."
+                            )
+                            st.rerun()
         else:
             st.info(t("no_prods_yet", lang))
+        if st.session_state.get("product_delete_notice"):
+            st.success(st.session_state.pop("product_delete_notice"))
     with tab2:
         with st.form("add_product", clear_on_submit=True):
             name = st.text_input(

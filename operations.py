@@ -46,6 +46,118 @@ def register_business(business_name, business_type, owner_email, lang="en"):
         conn.close()
 
 
+def delete_product(business_id, product_id, owner_email):
+    """Delete a product only when no sales or restock history depends on it."""
+    owner_email = _normalized_email(owner_email)
+    conn = get_db_connection()
+    try:
+        with conn.transaction():
+            with conn.cursor() as cursor:
+                _assert_business_owner(cursor, business_id, owner_email)
+                cursor.execute(
+                    """
+                    SELECT product_id
+                    FROM products
+                    WHERE product_id = %s AND business_id = %s
+                    FOR UPDATE
+                    """,
+                    (product_id, business_id),
+                )
+                if cursor.fetchone() is None:
+                    raise ValueError("Product not found in this business.")
+
+                cursor.execute(
+                    """
+                    SELECT EXISTS (
+                        SELECT 1 FROM sale_items WHERE product_id = %s
+                        UNION ALL
+                        SELECT 1 FROM purchase_items WHERE product_id = %s
+                    ) AS has_history
+                    """,
+                    (product_id, product_id),
+                )
+                if cursor.fetchone()["has_history"]:
+                    raise ValueError(
+                        "This product is linked to sales or restock history, so it "
+                        "cannot be deleted without removing those records."
+                    )
+
+                cursor.execute(
+                    "DELETE FROM product_field_values WHERE product_id = %s",
+                    (product_id,),
+                )
+                cursor.execute(
+                    "DELETE FROM products WHERE product_id = %s AND business_id = %s",
+                    (product_id, business_id),
+                )
+    finally:
+        conn.close()
+
+
+def delete_business(business_id, owner_email):
+    """Permanently remove an owner's business and all records belonging to it."""
+    owner_email = _normalized_email(owner_email)
+    conn = get_db_connection()
+    try:
+        with conn.transaction():
+            with conn.cursor() as cursor:
+                _assert_business_owner(cursor, business_id, owner_email)
+                cursor.execute(
+                    """
+                    DELETE FROM sale_items
+                    WHERE sale_id IN (
+                        SELECT sale_id FROM sales WHERE business_id = %s
+                    )
+                    """,
+                    (business_id,),
+                )
+                cursor.execute(
+                    """
+                    DELETE FROM purchase_items
+                    WHERE purchase_id IN (
+                        SELECT purchase_id FROM purchases WHERE business_id = %s
+                    )
+                    """,
+                    (business_id,),
+                )
+                cursor.execute(
+                    """
+                    DELETE FROM product_field_values
+                    WHERE product_id IN (
+                        SELECT product_id FROM products WHERE business_id = %s
+                    )
+                    """,
+                    (business_id,),
+                )
+
+                cursor.execute(
+                    "DELETE FROM expenses WHERE business_id = %s",
+                    (business_id,),
+                )
+                cursor.execute(
+                    "DELETE FROM purchases WHERE business_id = %s",
+                    (business_id,),
+                )
+                cursor.execute(
+                    "DELETE FROM sales WHERE business_id = %s",
+                    (business_id,),
+                )
+                cursor.execute(
+                    "DELETE FROM business_fields WHERE business_id = %s",
+                    (business_id,),
+                )
+                cursor.execute(
+                    "DELETE FROM products WHERE business_id = %s",
+                    (business_id,),
+                )
+                cursor.execute(
+                    "DELETE FROM businesses WHERE business_id = %s AND owner_email = %s",
+                    (business_id, owner_email),
+                )
+    finally:
+        conn.close()
+
+
 def register_business_fields(business_id, field_names, owner_email):
     owner_email = _normalized_email(owner_email)
     conn = get_db_connection()

@@ -152,7 +152,11 @@ function initializeTheme() {
     ) {
       applyTheme(event.newValue);
     }
-    if (event.key === OWNER_STORAGE_KEY) {
+    if (
+      event.key === OWNER_STORAGE_KEY ||
+      (event.key && event.key.startsWith("biashara-offline-hidden-businesses-v1:")) ||
+      (event.key && event.key.startsWith("biashara-offline-hidden-products-v1:"))
+    ) {
       loadCatalogs().catch((error) => {
         document.getElementById("setup-message").hidden = false;
         document.getElementById("loading-message").hidden = true;
@@ -182,6 +186,14 @@ function normalizeProductSuggestion(value) {
 
 function savedCatalogKey(ownerEmail) {
   return `biashara-offline-catalog:${String(ownerEmail || "").trim().toLowerCase()}`;
+}
+
+function hiddenBusinessesKey(ownerEmail) {
+  return `biashara-offline-hidden-businesses-v1:${String(ownerEmail || "").trim().toLowerCase()}`;
+}
+
+function hiddenProductsKey(ownerEmail, businessId) {
+  return `biashara-offline-hidden-products-v1:${String(ownerEmail || "").trim().toLowerCase()}:${Number(businessId)}`;
 }
 
 function cartItemProductKey(item) {
@@ -367,6 +379,7 @@ async function loadCatalogs() {
   cart = [];
   productsBySuggestion.clear();
   document.getElementById("checkout").hidden = true;
+  document.getElementById("loading-message").hidden = false;
 
   const database = await openDatabase();
   let storedCatalogs;
@@ -392,10 +405,34 @@ async function loadCatalogs() {
   const activeOwnerEmail = String(localStorage.getItem(OWNER_STORAGE_KEY) || "")
     .trim()
     .toLowerCase();
+  let hiddenBusinesses = new Set();
+  if (activeOwnerEmail) {
+    try {
+      hiddenBusinesses = new Set(
+        JSON.parse(localStorage.getItem(hiddenBusinessesKey(activeOwnerEmail)) || "[]")
+          .map(Number),
+      );
+    } catch (_) {}
+  }
   const catalogs = activeOwnerEmail
     ? storedCatalogs.filter(
-        (catalog) => String(catalog.owner_email || "").trim().toLowerCase() === activeOwnerEmail,
-      )
+        (catalog) =>
+          String(catalog.owner_email || "").trim().toLowerCase() === activeOwnerEmail &&
+          !hiddenBusinesses.has(Number(catalog.business_id)),
+      ).map((catalog) => {
+        let hiddenProducts = new Set();
+        try {
+          hiddenProducts = new Set(
+            JSON.parse(
+              localStorage.getItem(hiddenProductsKey(activeOwnerEmail, catalog.business_id)) || "[]",
+            ).map(Number),
+          );
+        } catch (_) {}
+        catalog.products = (catalog.products || []).filter(
+          (product) => !hiddenProducts.has(Number(product.product_id)),
+        );
+        return catalog;
+      })
     : [];
 
   if (catalogs.length === 0) {
