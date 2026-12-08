@@ -503,7 +503,7 @@ UI_STRINGS = {
         "nav_expenses": "💸  Expenses",
         "nav_restocks": "📦  Supplier restocks",
         "nav_daily": "📅  Daily records",
-        "nav_reports": "📊  Money summary",
+        "nav_reports": "📊  Dashboard",
         "warn_no_biz": "Add your first business using **🏪 My businesses** in the sidebar.",
         "overview_title": "Hello 👋",
         "overview_sub": "Here's what's happening at {biz} today.",
@@ -573,8 +573,8 @@ UI_STRINGS = {
         "sales_col_total": "Total (KSh)",
         "sales_col_payment": "Payment",
         "sales_col_payment_reference": "Reference / Code",
-        "reports_title": "Business money summary",
-        "reports_sub": "A simple summary for {biz}.",
+        "reports_title": "Business dashboard",
+        "reports_sub": "See how {biz} is doing at a glance.",
         "total_sales_rev": "Total sales revenue",
         "est_gross_profit": "Estimated gross profit",
         "total_expenses": "Total expenses",
@@ -594,6 +594,15 @@ UI_STRINGS = {
         "report_profit": "Estimated profit on products sold",
         "report_profit_help": "Sales less the buying cost of the items sold, before other costs.",
         "report_no_data": "There are no sales or expenses yet. Once you record them, this page will show a simple summary.",
+        "dashboard_sales_trend": "Sales for the last 7 days",
+        "dashboard_sales_trend_help": "Each bar shows the money recorded from sales that day.",
+        "dashboard_payment_title": "How customers paid",
+        "dashboard_cost_title": "Recorded costs",
+        "dashboard_no_recent_sales": "No sales recorded in the last 7 days.",
+        "dashboard_sales_alt": "Daily sales in Kenyan shillings over the last seven days.",
+        "dashboard_payments_alt": "Sales totals grouped by payment method.",
+        "dashboard_costs_alt": "Recorded stock and other business costs in Kenyan shillings.",
+        "dashboard_products_alt": "Sales totals for the five products bringing in the most money.",
         "footer_caption": "Biashara • Built for everyday businesses",
     },
     "sw": {
@@ -609,7 +618,7 @@ UI_STRINGS = {
         "nav_expenses": "💸  Matumizi",
         "nav_restocks": "📦  Kuongeza stoo",
         "nav_daily": "📅  Rekodi za kila siku",
-        "nav_reports": "📊  Muhtasari wa pesa",
+        "nav_reports": "📊  Dashibodi",
         "warn_no_biz": "Ongeza biashara yako ya kwanza kupitia **🏪 Biashara zangu** pembeni.",
         "overview_title": "Habari 👋",
         "overview_sub": "Haya ndiyo yanayoendelea katika {biz} leo.",
@@ -679,8 +688,8 @@ UI_STRINGS = {
         "sales_col_total": "Jumla (KSh)",
         "sales_col_payment": "Malipo",
         "sales_col_payment_reference": "Kumbukumbu",
-        "reports_title": "Muhtasari wa pesa za biashara",
-        "reports_sub": "Muhtasari rahisi wa {biz}.",
+        "reports_title": "Dashibodi ya biashara",
+        "reports_sub": "Angalia hali ya {biz} kwa haraka.",
         "total_sales_rev": "Jumla ya mapato ya mauzo",
         "est_gross_profit": "Makadirio ya faida ghafi",
         "total_expenses": "Jumla ya matumizi",
@@ -700,6 +709,15 @@ UI_STRINGS = {
         "report_profit": "Makadirio ya faida kwa bidhaa zilizouzwa",
         "report_profit_help": "Mauzo ukitoa bei ya kununua bidhaa zilizouzwa, kabla ya matumizi mengine.",
         "report_no_data": "Bado hakuna mauzo au matumizi. Ukiziingiza, ukurasa huu utaonyesha muhtasari rahisi.",
+        "dashboard_sales_trend": "Mauzo ya siku 7 zilizopita",
+        "dashboard_sales_trend_help": "Kila nguzo inaonyesha pesa zilizorekodiwa kutokana na mauzo ya siku hiyo.",
+        "dashboard_payment_title": "Wateja walilipa vipi",
+        "dashboard_cost_title": "Matumizi yaliyorekodiwa",
+        "dashboard_no_recent_sales": "Hakuna mauzo yaliyorekodiwa katika siku 7 zilizopita.",
+        "dashboard_sales_alt": "Mauzo ya kila siku kwa shilingi za Kenya katika siku saba zilizopita.",
+        "dashboard_payments_alt": "Jumla ya mauzo kulingana na njia ya malipo.",
+        "dashboard_costs_alt": "Gharama za stoo na biashara zilizorekodiwa kwa shilingi za Kenya.",
+        "dashboard_products_alt": "Jumla ya mauzo ya bidhaa tano zilizoingiza pesa nyingi zaidi.",
         "footer_caption": "Biashara • Imejengwa kwa ajili ya biashara za kila siku",
     }
 }
@@ -2735,40 +2753,79 @@ elif page == "Reports":
     total_profit = report_data["total_profit"]
     money_left = total_sales - total_expenses - total_restocks
     st.caption(t("report_all_time", lang))
-    top_left, top_right = st.columns(2)
-    bottom_left, bottom_right = st.columns(2)
-    top_left.metric(t("report_sales_total", lang), money(total_sales))
-    top_right.metric(t("report_stock_cost", lang), money(total_restocks))
-    bottom_left.metric(t("report_other_cost", lang), money(total_expenses))
-    bottom_right.metric(
-        t("report_cash_left", lang), money(money_left),
-        help=t("report_cash_help", lang),
+    with st.container(border=True):
+        st.metric(
+            t("report_cash_left", lang), money(money_left),
+            help=t("report_cash_help", lang),
+        )
+        if not (total_sales or total_expenses or total_restocks):
+            st.info(t("report_no_data", lang))
+        elif money_left >= 0:
+            st.success(t("report_cash_positive", lang, amount=money(money_left)))
+        else:
+            st.warning(t("report_cash_negative", lang, amount=money(abs(money_left))))
+
+    sales_col, stock_col = st.columns(2)
+    costs_col, profit_col = st.columns(2)
+    sales_col.metric(t("report_sales_total", lang), money(total_sales))
+    stock_col.metric(t("report_stock_cost", lang), money(total_restocks))
+    costs_col.metric(t("report_other_cost", lang), money(total_expenses))
+    profit_col.metric(
+        t("report_profit", lang), money(total_profit),
+        help=t("report_profit_help", lang),
     )
 
-    if not (total_sales or total_expenses or total_restocks):
-        st.info(t("report_no_data", lang))
-    elif money_left >= 0:
-        st.success(t("report_cash_positive", lang, amount=money(money_left)))
+    st.markdown(f"### {t('dashboard_sales_trend', lang)}")
+    st.caption(t("dashboard_sales_trend_help", lang))
+    today = date.today()
+    chart_days = pd.date_range(end=pd.Timestamp(today), periods=7, freq="D")
+    daily_sales = pd.DataFrame(report_data["daily_sales"])
+    if not daily_sales.empty:
+        daily_sales["sale_day"] = pd.to_datetime(daily_sales["sale_day"])
+        daily_sales["total"] = pd.to_numeric(daily_sales["total"], errors="coerce").fillna(0)
+        daily_sales = daily_sales[
+            daily_sales["sale_day"].dt.date >= chart_days[0].date()
+        ]
+        daily_sales = daily_sales[
+            daily_sales["sale_day"].dt.date <= chart_days[-1].date()
+        ]
+        daily_sales = daily_sales.groupby(daily_sales["sale_day"].dt.normalize())["total"].sum()
     else:
-        st.warning(t("report_cash_negative", lang, amount=money(abs(money_left))))
+        daily_sales = pd.Series(dtype="float64")
+    recent_sales = pd.DataFrame(
+        {"Sales (KSh)" if lang == "en" else "Mauzo (KSh)": daily_sales.reindex(chart_days, fill_value=0)},
+        index=chart_days,
+    )
+    if float(recent_sales.iloc[:, 0].sum()) > 0:
+        st.bar_chart(recent_sales, width="stretch", alt=t("dashboard_sales_alt", lang))
+    else:
+        st.info(t("dashboard_no_recent_sales", lang))
 
-    with st.expander(t("report_details", lang)):
-        st.metric(
-            t("report_profit", lang), money(total_profit),
-            help=t("report_profit_help", lang),
-        )
-
+    chart_left, chart_right = st.columns(2)
+    with chart_left:
+        st.markdown(f"#### {t('dashboard_payment_title', lang)}")
         if payment_methods:
-            st.markdown(f"#### {t('report_payment', lang)}")
-            for method in payment_methods:
-                st.markdown(f"**{method['payment_method']}** — {money(method['total'])}")
+            payment_chart = pd.DataFrame(payment_methods)
+            payment_chart["total"] = pd.to_numeric(payment_chart["total"], errors="coerce").fillna(0)
+            payment_chart = payment_chart.set_index("payment_method")[["total"]]
+            payment_chart.columns = ["Sales (KSh)" if lang == "en" else "Mauzo (KSh)"]
+            st.bar_chart(payment_chart, width="stretch", alt=t("dashboard_payments_alt", lang))
+        else:
+            st.caption(t("dashboard_no_recent_sales", lang))
+    with chart_right:
+        st.markdown(f"#### {t('dashboard_cost_title', lang)}")
+        cost_rows = [
+            {"Cost": t("report_stock_cost", lang), "Amount": float(total_restocks or 0)},
+            {"Cost": t("report_other_cost", lang), "Amount": float(total_expenses or 0)},
+        ]
+        cost_chart = pd.DataFrame(cost_rows).set_index("Cost")
+        cost_chart.columns = ["KSh"]
+        st.bar_chart(cost_chart, width="stretch", alt=t("dashboard_costs_alt", lang))
 
-        if top_products:
-            st.markdown(f"#### {t('report_products', lang)}")
-            for product in top_products[:5]:
-                st.markdown(f"**{product['product_name']}** — {money(product['total'])}")
-
-        if expenses_by_category:
-            st.markdown(f"#### {t('report_expenses', lang)}")
-            for expense in expenses_by_category:
-                st.markdown(f"**{expense['category']}** — {money(expense['amount'])}")
+    if top_products:
+        st.markdown(f"#### {t('report_products', lang)}")
+        product_chart = pd.DataFrame(top_products[:5])
+        product_chart["total"] = pd.to_numeric(product_chart["total"], errors="coerce").fillna(0)
+        product_chart = product_chart.set_index("product_name")[["total"]]
+        product_chart.columns = ["Sales (KSh)" if lang == "en" else "Mauzo (KSh)"]
+        st.bar_chart(product_chart, width="stretch", alt=t("dashboard_products_alt", lang))
