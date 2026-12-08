@@ -2251,23 +2251,23 @@ elif page == "Products":
                             else "Sifa imepewa jina jipya. Thamani za bidhaa zimehifadhiwa."
                         )
                         st.rerun()
-                with st.form(f"delete_attribute_{biz['business_id']}"):
-                    st.warning(
-                        "Deleting an attribute also deletes its saved value from every product in this business."
-                        if lang == "en"
-                        else "Kufuta sifa pia kunafuta thamani yake iliyohifadhiwa kwa kila bidhaa ya biashara hii."
-                    )
-                    confirm_attribute_delete = st.checkbox(
-                        "I understand; delete this attribute and its saved values"
-                        if lang == "en"
-                        else "Nimeelewa; futa sifa hii na thamani zake",
-                        key=f"delete_attribute_confirm_{biz['business_id']}_{selected_attribute}",
-                    )
-                    delete_attribute_clicked = st.form_submit_button(
-                        "Delete selected attribute" if lang == "en" else "Futa sifa iliyochaguliwa",
-                        disabled=not confirm_attribute_delete,
-                    )
-                if delete_attribute_clicked:
+                st.warning(
+                    "Deleting an attribute also deletes its saved value from every product in this business."
+                    if lang == "en"
+                    else "Kufuta sifa pia kunafuta thamani yake iliyohifadhiwa kwa kila bidhaa ya biashara hii."
+                )
+                confirm_attribute_delete = st.checkbox(
+                    "I understand; delete this attribute and its saved values"
+                    if lang == "en"
+                    else "Nimeelewa; futa sifa hii na thamani zake",
+                    key=f"delete_attribute_confirm_{biz['business_id']}_{selected_attribute}",
+                )
+                delete_attribute_clicked = st.button(
+                    "Delete selected attribute" if lang == "en" else "Futa sifa iliyochaguliwa",
+                    key=f"delete_attribute_button_{biz['business_id']}_{selected_attribute}",
+                    disabled=not confirm_attribute_delete,
+                )
+                if delete_attribute_clicked and confirm_attribute_delete:
                     try:
                         operations.delete_business_field(
                             biz["business_id"], selected_attribute, owner_email
@@ -2284,20 +2284,44 @@ elif page == "Products":
                         st.rerun()
         else:
             st.info("No custom attributes added yet for this shop." if lang == "en" else "Hakuna sifa maalum zilizoongezwa bado.")
-        with st.form("add_attribute", clear_on_submit=True):
-            attr = st.text_input("New attribute" if lang == "en" else "Sifa mpya", placeholder="e.g. Brand")
-            add = st.form_submit_button("＋ Add attribute" if lang == "en" else "＋ Ongeza sifa", type="primary")
-            if add:
-                if not attr.strip():
-                    st.error("Enter an attribute name." if lang == "en" else "Weka jina la sifa.")
-                elif attr.strip().lower() in [x.lower() for x in current]:
-                    st.warning("That attribute already exists." if lang == "en" else "Sifa hiyo tayari ipo.")
-                else:
+        attribute_input_version = st.session_state.get(
+            f"attribute_input_version_{biz['business_id']}", 0
+        )
+        attribute_input_key = (
+            f"new_attribute_{biz['business_id']}_{attribute_input_version}"
+        )
+        attr = st.text_input(
+            "New attribute" if lang == "en" else "Sifa mpya",
+            placeholder="e.g. Brand",
+            key=attribute_input_key,
+        )
+        if st.button(
+            "＋ Add attribute" if lang == "en" else "＋ Ongeza sifa",
+            type="primary",
+            key=f"add_attribute_button_{biz['business_id']}",
+        ):
+            normalized_attr = attr.strip()
+            if not normalized_attr:
+                st.error("Enter an attribute name." if lang == "en" else "Weka jina la sifa.")
+            elif normalized_attr.casefold() in {x.casefold() for x in current}:
+                st.warning("That attribute already exists." if lang == "en" else "Sifa hiyo tayari ipo.")
+            else:
+                try:
                     operations.register_business_fields(
-                        biz["business_id"], [attr.strip()], owner_email
+                        biz["business_id"], [normalized_attr], owner_email
                     )
+                except Exception as error:
+                    st.error(
+                        f"Could not add this attribute: {error}"
+                        if lang == "en"
+                        else f"Imeshindikana kuongeza sifa hii: {error}"
+                    )
+                else:
                     get_business_products.clear()
-                    st.success(f"'{attr.strip()}' will now appear when adding products." if lang == "en" else f"'{attr.strip()}' itaonekana sasa ukiongeza bidhaa.")
+                    st.session_state[
+                        f"attribute_input_version_{biz['business_id']}"
+                    ] = attribute_input_version + 1
+                    st.success(f"'{normalized_attr}' will now appear when adding products." if lang == "en" else f"'{normalized_attr}' itaonekana sasa ukiongeza bidhaa.")
                     st.rerun()
 
 # ============================================================
