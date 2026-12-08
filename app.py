@@ -112,6 +112,13 @@ def render_theme_control(language):
             const secure = host.location.protocol === 'https:' ? '; Secure' : '';
             host.document.cookie = 'biashara_theme=' + palette.color_scheme +
               '; Max-Age=31536000; Path=/; SameSite=Lax' + secure;
+            const manifest = host.document.head.querySelector('link[rel="manifest"]');
+            if (manifest) {{
+              manifest.href = new URL(
+                'app/static/' + (palette.color_scheme === 'light' ? 'manifest-light.json?v=9' : 'manifest.json?v=9'),
+                window.location.href
+              ).href;
+            }}
           }} catch (_) {{}}
         }})();
         </script>""",
@@ -160,79 +167,12 @@ st.html("""
   hostThemeStyle.textContent = `html,body,#root,.stApp,[data-testid="stApp"],[data-testid="stAppViewContainer"]{background-color:${hostBackground}!important;color-scheme:${hostColorScheme}!important}`;
   if (!hostDocument.getElementById(hostThemeStyle.id)) hostDocument.head.appendChild(hostThemeStyle);
 
-  if (!hostWindow.__biasharaLaunchSplashStarted && hostDocument.body) {
-    hostWindow.__biasharaLaunchSplashStarted = true;
-    const splashStyleId = 'biashara-launch-splash-style';
-    if (!hostDocument.getElementById(splashStyleId)) {
-      const splashStyle = hostDocument.createElement('style');
-      splashStyle.id = splashStyleId;
-      splashStyle.textContent =
-        '#biashara-launch-splash{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;' +
-        'background:' + hostBackground + ';color:' + (isLightTheme ? '#17231b' : '#eef5ef') + ';' +
-        'opacity:1;transition:opacity 220ms ease;pointer-events:auto;font-family:system-ui,-apple-system,Segoe UI,sans-serif}' +
-        '#biashara-launch-splash.is-hidden{opacity:0;pointer-events:none}' +
-        '#biashara-launch-splash .splash-content{display:grid;justify-items:center;gap:16px}' +
-        '#biashara-launch-splash .splash-mark{width:76px;height:76px;border-radius:20px;box-shadow:0 10px 34px rgba(0,0,0,.22);animation:biashara-splash-pulse 1.2s ease-in-out infinite}' +
-        '#biashara-launch-splash .splash-ring{position:absolute;width:96px;height:96px;border-radius:50%;border:2px solid rgba(22,118,74,.18);border-top-color:#16764a;animation:biashara-splash-spin 1.15s linear infinite}' +
-        '#biashara-launch-splash .splash-mark-wrap{position:relative;width:100px;height:100px;display:grid;place-items:center}' +
-        '#biashara-launch-splash .splash-name{font-size:20px;font-weight:700;letter-spacing:.2px}' +
-        '#biashara-launch-splash .splash-caption{margin-top:-10px;opacity:.68;font-size:13px}' +
-        '@keyframes biashara-splash-pulse{0%,100%{transform:scale(.96)}50%{transform:scale(1)}}' +
-        '@keyframes biashara-splash-spin{to{transform:rotate(360deg)}}' +
-        '@media(prefers-reduced-motion:reduce){#biashara-launch-splash .splash-mark,#biashara-launch-splash .splash-ring{animation:none}}';
-      hostDocument.head.appendChild(splashStyle);
-    }
-    const splash = hostDocument.createElement('div');
-    splash.id = 'biashara-launch-splash';
-    splash.setAttribute('role', 'status');
-    splash.setAttribute('aria-label', 'Opening Biashara');
-    const content = hostDocument.createElement('div');
-    content.className = 'splash-content';
-    const markWrap = hostDocument.createElement('div');
-    markWrap.className = 'splash-mark-wrap';
-    const ring = hostDocument.createElement('span');
-    ring.className = 'splash-ring';
-    ring.setAttribute('aria-hidden', 'true');
-    const logo = hostDocument.createElement('img');
-    logo.className = 'splash-mark';
-    logo.src = appStaticUrl('icon-192.png?v=8');
-    logo.alt = '';
-    const name = hostDocument.createElement('div');
-    name.className = 'splash-name';
-    name.textContent = 'Biashara';
-    const caption = hostDocument.createElement('div');
-    caption.className = 'splash-caption';
-    caption.textContent = 'Opening your business…';
-    markWrap.append(ring, logo);
-    content.append(markWrap, name, caption);
-    splash.appendChild(content);
-    hostDocument.body.appendChild(splash);
-
-    let splashFinished = false;
-    let readyObserver;
-    const hideSplash = () => {
-      if (splashFinished) return;
-      splashFinished = true;
-      readyObserver && readyObserver.disconnect();
-      splash.classList.add('is-hidden');
-      hostWindow.setTimeout(() => splash.remove(), 260);
-    };
-    const hideWhenReady = () => {
-      const appTitle = hostDocument.querySelector('[data-testid="stAppViewContainer"] h1');
-      if (appTitle) hostWindow.setTimeout(hideSplash, 180);
-    };
-    readyObserver = new hostWindow.MutationObserver(hideWhenReady);
-    readyObserver.observe(hostDocument.documentElement, { childList: true, subtree: true });
-    hostWindow.requestAnimationFrame(hideWhenReady);
-    hostWindow.setTimeout(hideSplash, 12000);
-  }
-
   upsert('meta[name="viewport"]', 'meta', {
     name: 'viewport',
     content: 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
   });
   upsert('link[rel="manifest"]', 'link', {
-    rel: 'manifest', href: appStaticUrl('manifest.json?v=8')
+    rel: 'manifest', href: appStaticUrl(isLightTheme ? 'manifest-light.json?v=9' : 'manifest.json?v=9')
   });
   upsert('link[rel="icon"]', 'link', {
     rel: 'icon', type: 'image/png', href: appStaticUrl('icon-192.png?v=8')
@@ -316,12 +256,45 @@ st.html("""
 """, unsafe_allow_javascript=True)
 
 # ---------- Forest-Green & Clean Card Styling (Light/Dark Mode Compatible) ----------
+initial_theme_dark = st.session_state.get("biashara_theme", "dark") == "dark"
+initial_theme = (
+    {
+        "background": "#111813",
+        "panel": "#1c2b21",
+        "text": "#eef5ef",
+        "border": "rgba(180, 200, 185, 0.2)",
+        "scheme": "dark",
+    }
+    if initial_theme_dark
+    else {
+        "background": "#f5f8f6",
+        "panel": "#ffffff",
+        "text": "#17231b",
+        "border": "rgba(35, 65, 45, 0.16)",
+        "scheme": "light",
+    }
+)
+st.markdown(
+    f"""<style>
+    :root {{
+      --biz-theme-bg:{initial_theme['background']};
+      --biz-theme-panel:{initial_theme['panel']};
+      --biz-theme-text:{initial_theme['text']};
+      --biz-theme-border:{initial_theme['border']};
+      --biz-theme-scheme:{initial_theme['scheme']};
+    }}
+    </style>""",
+    unsafe_allow_html=True,
+)
 st.markdown("""
 <style>
 :root {
-  --green:#16764a; --biz-bg:#111813; --biz-panel:#1c2b21;
-  --biz-text:#eef5ef; --biz-border:rgba(180, 200, 185, 0.2);
-  color-scheme:dark;
+  --green:#16764a;
+  --biz-bg:var(--biz-theme-bg, #111813);
+  --biz-panel:var(--biz-theme-panel, #1c2b21);
+  --biz-text:var(--biz-theme-text, #eef5ef);
+  --biz-border:var(--biz-theme-border, rgba(180, 200, 185, 0.2));
+  color-scheme:var(--biz-theme-scheme, dark);
 }
 html, body, .stApp, [data-testid="stAppViewContainer"] {
   background-color:var(--biz-bg) !important; color:var(--biz-text) !important;
@@ -558,19 +531,19 @@ UI_STRINGS = {
         "tab_custom_attr": "🏷️ Custom attributes",
         "no_prods_yet": "No products yet. Add your first product in the **＋ Add product** tab.",
         "prod_name_lbl": "Product name / pack size",
-        "opening_stock": "Opening stock (packs/items)",
-        "low_stock_at": "Low-stock alert at (packs/items)",
-        "buying_price": "Buying price per pack/item (KSh)",
-        "selling_price": "Selling price per pack/item (KSh)",
+        "opening_stock": "Opening stock (selected unit)",
+        "low_stock_at": "Low-stock alert (selected unit)",
+        "buying_price": "Buying price per unit (KSh)",
+        "selling_price": "Selling price per unit (KSh)",
         "save_prod_btn": "Save product",
-        "prod_pack_help": "Add each size as a separate product (e.g. Sugar 500 g, Sugar 1 kg, Cooking oil 500 ml, and Cooking oil 2 L). Each size has its own stock and price; sale quantity is the number of packs/items.",
+        "prod_pack_help": "Choose the unit used to count this product, such as kg, litre, bag, bottle, or piece. Stock, sales, and restocks will use that unit.",
         "prod_name_placeholder": "e.g. Cooking oil 500 ml",
         "sales_title": "Record a sale",
         "sales_sub": "Log a sale quickly, select payment method, and keep stock updated.",
         "new_sale_entry": "New sale entry",
         "what_did_you_sell": "What did you sell?",
-        "qty_sold": "Quantity sold (packs/items)",
-        "unit_price_lbl": "Selling price per pack/item (KSh)",
+        "qty_sold": "Quantity sold",
+        "unit_price_lbl": "Selling price per unit (KSh)",
         "confirm_sale_btn": "Confirm sale",
         "exp_title": "Expenses",
         "exp_sub": "Keep an eye on the money going out.",
@@ -584,7 +557,7 @@ UI_STRINGS = {
         "restock_title": "Supplier restocks",
         "restock_sub": "Record incoming stock deliveries to replenish inventory.",
         "select_prod_restock": "Select product restocked",
-        "qty_received": "Quantity received (packs/items)",
+        "qty_received": "Quantity received",
         "delivery_note": "Supplier or delivery note",
         "confirm_restock_btn": "Confirm restock",
         "daily_title": "Daily records",
@@ -664,19 +637,19 @@ UI_STRINGS = {
         "tab_custom_attr": "🏷️ Sifa maalum",
         "no_prods_yet": "Hakuna bidhaa bado. Ongeza bidhaa yako ya kwanza katika **＋ Ongeza bidhaa**.",
         "prod_name_lbl": "Jina la bidhaa / ukubwa wa pakiti",
-        "opening_stock": "Stoo ya kuanzia (pakiti/vipande)",
-        "low_stock_at": "Tahadhari stoo ikifikia (pakiti/vipande)",
-        "buying_price": "Bei ya kununua kwa pakiti/kipande (KSh)",
-        "selling_price": "Bei ya kuuza kwa pakiti/kipande (KSh)",
+        "opening_stock": "Stoo ya kuanzia (kipimo kilichochaguliwa)",
+        "low_stock_at": "Tahadhari ya stoo (kipimo kilichochaguliwa)",
+        "buying_price": "Bei ya kununua kwa kipimo (KSh)",
+        "selling_price": "Bei ya kuuza kwa kipimo (KSh)",
         "save_prod_btn": "Hifadhi bidhaa",
-        "prod_pack_help": "Ongeza kila ukubwa kama bidhaa tofauti (mf. Sukari 500 g, Sukari 1 kg, Mafuta 500 ml, na Mafuta 2 L). Kila ukubwa una stoo na bei yake; idadi ya mauzo ni pakiti/vipande.",
+        "prod_pack_help": "Chagua kipimo cha kuhesabia bidhaa hii, kama kg, lita, gunia, chupa au kipande. Stoo, mauzo na mizigo itatumia kipimo hicho.",
         "prod_name_placeholder": "mf. Mafuta ya kupika 500 ml",
         "sales_title": "Rekodi mauzo",
         "sales_sub": "Rekodi mauzo haraka, chagua njia ya malipo, na usasishe stoo.",
         "new_sale_entry": "Ingiza mauzo mapya",
         "what_did_you_sell": "Umeuza nini?",
-        "qty_sold": "Idadi iliyouzwa (pakiti/vipande)",
-        "unit_price_lbl": "Bei ya kuuza kwa pakiti/kipande (KSh)",
+        "qty_sold": "Idadi iliyouzwa",
+        "unit_price_lbl": "Bei ya kuuza kwa kipimo (KSh)",
         "confirm_sale_btn": "Thibitisha mauzo",
         "exp_title": "Matumizi",
         "exp_sub": "Fuatilia pesa zinazotoka nje ya biashara.",
@@ -690,7 +663,7 @@ UI_STRINGS = {
         "restock_title": "Kuongeza stoo",
         "restock_sub": "Rekodi mizigo mipya iliyoingia kuongeza stoo.",
         "select_prod_restock": "Chagua bidhaa iliyoongezwa",
-        "qty_received": "Idadi iliyopokelewa (pakiti/vipande)",
+        "qty_received": "Idadi iliyopokelewa",
         "delivery_note": "Maelezo ya msambazaji au mzigo",
         "confirm_restock_btn": "Thibitisha mzigo",
         "daily_title": "Rekodi za kila siku",
@@ -1197,13 +1170,16 @@ def sync_offline_sales(business, products, lang):
                 unit_price = float(item["unit_price"])
                 if product_id <= 0 or quantity <= 0 or unit_price < 0:
                     raise ValueError
-                sale_items.append(
-                    {
-                        "product_id": product_id,
-                        "quantity": quantity,
-                        "unit_price": unit_price,
-                    }
-                )
+                sale_item = {
+                    "product_id": product_id,
+                    "quantity": quantity,
+                    "unit_price": unit_price,
+                }
+                if item.get("quantity_unit") is not None:
+                    sale_item["quantity_unit"] = str(item["quantity_unit"])
+                if item.get("unit_buying_price") is not None:
+                    sale_item["unit_buying_price"] = float(item["unit_buying_price"])
+                sale_items.append(sale_item)
         except (KeyError, TypeError, ValueError):
             if missing_offline_product:
                 errors.append(
@@ -1829,6 +1805,92 @@ elif page == "Products":
                     lambda product_id: product_field_values.get(int(product_id), {}).get(field_name, "")
                 )
             st.dataframe(df, use_container_width=True, hide_index=True)
+            with st.expander("Edit a product" if lang == "en" else "Hariri bidhaa"):
+                products_by_id = {int(item["product_id"]): item for item in products}
+                selected_edit_id = st.selectbox(
+                    "Choose a product to edit" if lang == "en" else "Chagua bidhaa ya kuhariri",
+                    list(products_by_id),
+                    format_func=lambda product_id: products_by_id[product_id]["product_name"],
+                    key=f"edit_product_select_{biz['business_id']}",
+                )
+                selected_edit_product = products_by_id[selected_edit_id]
+                with st.form(f"edit_product_form_{biz['business_id']}_{selected_edit_id}"):
+                    edited_name = st.text_input(
+                        "Product name" if lang == "en" else "Jina la bidhaa",
+                        value=selected_edit_product["product_name"],
+                    )
+                    edited_unit = st.text_input(
+                        "Quantity unit" if lang == "en" else "Kipimo cha idadi",
+                        value=selected_edit_product.get("quantity_unit") or "item",
+                        help=(
+                            "Sync offline sales before changing the unit. This relabels current stock; past sales and restocks keep their original unit."
+                            if lang == "en"
+                            else "Kubadilisha kipimo hubadilisha lebo ya stoo ya sasa. Mauzo na mizigo ya zamani hubaki na vipimo vya wakati huo."
+                        ),
+                    )
+                    edit_col1, edit_col2 = st.columns(2)
+                    edited_stock = edit_col1.number_input(
+                        f"Current stock ({edited_unit.strip() or 'unit'})" if lang == "en" else f"Stoo ya sasa ({edited_unit.strip() or 'kipimo'})",
+                        min_value=0.0,
+                        value=float(selected_edit_product["stock_quantity"]),
+                        step=0.1,
+                    )
+                    edited_reorder = edit_col2.number_input(
+                        f"Low-stock alert ({edited_unit.strip() or 'unit'})" if lang == "en" else f"Tahadhari ya stoo ({edited_unit.strip() or 'kipimo'})",
+                        min_value=0.0,
+                        value=float(selected_edit_product["reorder_level"]),
+                        step=0.1,
+                    )
+                    edit_col3, edit_col4 = st.columns(2)
+                    edited_buying_price = edit_col3.number_input(
+                        f"Buying price per {edited_unit.strip() or 'unit'} (KSh)" if lang == "en" else f"Bei ya kununua kwa {edited_unit.strip() or 'kipimo'} (KSh)",
+                        min_value=0.0,
+                        value=float(selected_edit_product["buying_price"]),
+                        step=1.0,
+                    )
+                    edited_selling_price = edit_col4.number_input(
+                        f"Selling price per {edited_unit.strip() or 'unit'} (KSh)" if lang == "en" else f"Bei ya kuuza kwa {edited_unit.strip() or 'kipimo'} (KSh)",
+                        min_value=0.0,
+                        value=float(selected_edit_product["selling_price"]),
+                        step=1.0,
+                    )
+                    edited_fields = {}
+                    for index, field_name in enumerate(extra_fields):
+                        field_value = product_field_values.get(selected_edit_id, {}).get(field_name, "")
+                        edited_fields[field_name] = st.text_input(
+                            field_name,
+                            value=field_value,
+                            key=f"edit_product_attribute_{selected_edit_id}_{index}",
+                        )
+                    update_product_clicked = st.form_submit_button(
+                        "Save product changes" if lang == "en" else "Hifadhi mabadiliko",
+                        type="primary",
+                        use_container_width=True,
+                    )
+                if update_product_clicked:
+                    try:
+                        operations.update_product_with_custom_fields(
+                            business_id=biz["business_id"],
+                            product_id=selected_edit_id,
+                            product_name=edited_name,
+                            buying_price=edited_buying_price,
+                            selling_price=edited_selling_price,
+                            stock_quantity=edited_stock,
+                            reorder_level=edited_reorder,
+                            quantity_unit=edited_unit,
+                            owner_email=owner_email,
+                            custom_fields=edited_fields,
+                        )
+                    except ValueError as error:
+                        st.error(str(error))
+                    else:
+                        get_business_products.clear()
+                        st.session_state.product_edit_notice = (
+                            f"{edited_name.strip()} was updated."
+                            if lang == "en"
+                            else f"{edited_name.strip()} imesasishwa."
+                        )
+                        st.rerun()
             with st.expander("Delete a product" if lang == "en" else "Futa bidhaa"):
                 st.warning(
                     "Products already used in sales or restocks are protected so their history stays complete. Sync any offline sales before deleting a product."
@@ -1879,6 +1941,8 @@ elif page == "Products":
             st.info(t("no_prods_yet", lang))
         if st.session_state.get("product_delete_notice"):
             st.success(st.session_state.pop("product_delete_notice"))
+        if st.session_state.get("product_edit_notice"):
+            st.success(st.session_state.pop("product_edit_notice"))
     with tab2:
         with st.form("add_product", clear_on_submit=True):
             name = st.text_input(

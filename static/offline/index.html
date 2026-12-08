@@ -8,7 +8,7 @@
     <meta name="apple-mobile-web-app-title" content="Biashara Sales">
     <meta name="apple-mobile-web-app-status-bar-style" content="black">
     <meta name="description" content="Record business sales offline and sync them later.">
-    <link rel="manifest" href="./manifest.json?v=16">
+    <link rel="manifest" href="./manifest.json?v=18">
     <script>
       (() => {
         try {
@@ -21,7 +21,7 @@
     </script>
     <link rel="icon" href="../icon-192.png">
     <link rel="apple-touch-icon" href="../apple-touch-icon.png">
-    <link rel="stylesheet" href="./styles.css?v=17">
+    <link rel="stylesheet" href="./styles.css?v=18">
     <title>Offline sales | Biashara</title>
   </head>
   <body>
@@ -81,12 +81,12 @@
             Suggestions come from products saved on this device.
           </p>
           <div class="form-row">
-            <label>
-              Quantity sold (packs/items)
+            <label id="quantity-label">
+              Quantity sold
               <input id="quantity" type="number" min="0.01" step="0.01" value="1">
             </label>
-            <label>
-              Price per pack/item (KSh)
+            <label id="price-label">
+              Price per unit (KSh)
               <input id="unit-price" type="number" min="0" step="0.01">
             </label>
           </div>
@@ -125,6 +125,6 @@
         </div>
       </section>
     </main>
-    <script src="./app.js?v=17" defer></script>
+    <script src="./app.js?v=18" defer></script>
   </body>
 </html>

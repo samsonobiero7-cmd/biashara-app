@@ -250,12 +250,19 @@ function updateProductSelection() {
   const product = selectedProduct();
   const priceInput = document.getElementById("unit-price");
   const hint = document.getElementById("product-hint");
+  const quantityLabel = document.getElementById("quantity-label");
+  const priceLabel = document.getElementById("price-label");
   if (product) {
+    const unit = product.quantity_unit || "item";
+    quantityLabel.textContent = `Quantity sold (${unit})`;
+    priceLabel.textContent = `Price per ${unit} (KSh)`;
     priceInput.value = Number(product.selling_price || 0);
-    hint.textContent = `${product.product_name}: ${product.stock_quantity} ${product.quantity_unit || "item"} saved on this device.`;
+    hint.textContent = `${product.product_name}: ${product.stock_quantity} ${unit} saved on this device.`;
     return;
   }
 
+  quantityLabel.textContent = "Quantity sold";
+  priceLabel.textContent = "Price per unit (KSh)";
   priceInput.value = "";
   hint.textContent = document.getElementById("product-input").value.trim()
     ? "Choose a product from the saved suggestions. New products must be added online."
@@ -277,7 +284,7 @@ function renderCart() {
     total += item.quantity * item.unit_price;
     const row = document.createElement("li");
     const label = document.createElement("span");
-    label.textContent = `${product.product_name} × ${item.quantity} — ${formatMoney(
+    label.textContent = `${product.product_name} × ${item.quantity} ${item.quantity_unit || product.quantity_unit || "item"} — ${formatMoney(
       item.quantity * item.unit_price,
     )}`;
     const remove = document.createElement("button");
@@ -495,6 +502,8 @@ async function addItemToCart() {
       : { product_id: Number(product.product_id) }),
     quantity,
     unit_price: unitPrice,
+    unit_buying_price: Number(product.buying_price || 0),
+    quantity_unit: product.quantity_unit || "item",
   });
   document.getElementById("product-input").value = "";
   document.getElementById("quantity").value = "1";

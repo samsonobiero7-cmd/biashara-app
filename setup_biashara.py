@@ -87,8 +87,26 @@ def create_biashara_database(schema_fingerprint=None):
                     sale_id BIGINT NOT NULL REFERENCES sales(sale_id),
                     product_id BIGINT NOT NULL REFERENCES products(product_id),
                     quantity DOUBLE PRECISION NOT NULL,
-                    unit_price DOUBLE PRECISION NOT NULL
+                    unit_price DOUBLE PRECISION NOT NULL,
+                    unit_buying_price DOUBLE PRECISION,
+                    quantity_unit TEXT
                 )
+            """)
+            cursor.execute("""
+                ALTER TABLE sale_items
+                ADD COLUMN IF NOT EXISTS unit_buying_price DOUBLE PRECISION
+            """)
+            cursor.execute("""
+                ALTER TABLE sale_items
+                ADD COLUMN IF NOT EXISTS quantity_unit TEXT
+            """)
+            cursor.execute("""
+                UPDATE sale_items si
+                SET unit_buying_price = p.buying_price,
+                    quantity_unit = p.quantity_unit
+                FROM products p
+                WHERE p.product_id = si.product_id
+                  AND (si.unit_buying_price IS NULL OR si.quantity_unit IS NULL)
             """)
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS expenses (
@@ -115,8 +133,20 @@ def create_biashara_database(schema_fingerprint=None):
                     purchase_id BIGINT NOT NULL REFERENCES purchases(purchase_id),
                     product_id BIGINT NOT NULL REFERENCES products(product_id),
                     quantity_added DOUBLE PRECISION NOT NULL,
-                    unit_buying_price DOUBLE PRECISION NOT NULL
+                    unit_buying_price DOUBLE PRECISION NOT NULL,
+                    quantity_unit TEXT
                 )
+            """)
+            cursor.execute("""
+                ALTER TABLE purchase_items
+                ADD COLUMN IF NOT EXISTS quantity_unit TEXT
+            """)
+            cursor.execute("""
+                UPDATE purchase_items pi
+                SET quantity_unit = p.quantity_unit
+                FROM products p
+                WHERE p.product_id = pi.product_id
+                  AND pi.quantity_unit IS NULL
             """)
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS business_fields (
@@ -169,13 +199,15 @@ def create_biashara_database(schema_fingerprint=None):
                     p.product_name,
                     si.quantity,
                     si.unit_price,
-                    p.buying_price,
+                    COALESCE(si.unit_buying_price, p.buying_price) AS buying_price,
                     si.quantity * si.unit_price AS total,
-                    si.quantity * (si.unit_price - COALESCE(p.buying_price, 0))
+                    si.quantity * (
+                        si.unit_price - COALESCE(si.unit_buying_price, p.buying_price, 0)
+                    )
                         AS estimated_profit,
                     s.payment_method,
                     s.payment_reference,
-                    p.quantity_unit
+                    COALESCE(si.quantity_unit, p.quantity_unit) AS quantity_unit
                 FROM sales s
                 JOIN sale_items si ON s.sale_id = si.sale_id
                 JOIN products p ON si.product_id = p.product_id

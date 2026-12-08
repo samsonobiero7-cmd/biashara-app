@@ -295,6 +295,98 @@ def add_product_with_custom_fields(
         conn.close()
 
 
+def update_product_with_custom_fields(
+    business_id,
+    product_id,
+    product_name,
+    buying_price,
+    selling_price,
+    stock_quantity,
+    reorder_level,
+    quantity_unit,
+    owner_email,
+    custom_fields=None,
+):
+    owner_email = _normalized_email(owner_email)
+    product_name = str(product_name or "").strip()
+    quantity_unit = str(quantity_unit or "").strip()
+    try:
+        buying_price = float(buying_price)
+        selling_price = float(selling_price)
+        stock_quantity = float(stock_quantity)
+        reorder_level = float(reorder_level)
+    except (TypeError, ValueError) as error:
+        raise ValueError("Product prices and quantities must be numbers.") from error
+
+    if not product_name:
+        raise ValueError("Product name is required.")
+    if not quantity_unit:
+        raise ValueError("A quantity unit such as kg or piece is required.")
+    if any(
+        not math.isfinite(value) or value < 0
+        for value in (buying_price, selling_price, stock_quantity, reorder_level)
+    ):
+        raise ValueError("Product prices and quantities must be finite and zero or greater.")
+
+    conn = get_db_connection()
+    try:
+        with conn.transaction():
+            with conn.cursor() as cursor:
+                _assert_business_owner(cursor, business_id, owner_email)
+                cursor.execute(
+                    """
+                    UPDATE products
+                    SET product_name = %s,
+                        buying_price = %s,
+                        selling_price = %s,
+                        stock_quantity = %s,
+                        reorder_level = %s,
+                        quantity_unit = %s
+                    WHERE product_id = %s AND business_id = %s
+                    RETURNING product_id
+                    """,
+                    (
+                        product_name,
+                        buying_price,
+                        selling_price,
+                        stock_quantity,
+                        reorder_level,
+                        quantity_unit,
+                        product_id,
+                        business_id,
+                    ),
+                )
+                if cursor.fetchone() is None:
+                    raise ValueError("Product not found in this business.")
+
+                for field_name, value in (custom_fields or {}).items():
+                    field_name = str(field_name or "").strip()
+                    if not field_name:
+                        continue
+                    cursor.execute(
+                        """
+                        INSERT INTO business_fields (business_id, field_name)
+                        VALUES (%s, %s)
+                        ON CONFLICT (business_id, field_name)
+                        DO UPDATE SET field_name = EXCLUDED.field_name
+                        RETURNING field_id
+                        """,
+                        (business_id, field_name),
+                    )
+                    field_id = cursor.fetchone()["field_id"]
+                    cursor.execute(
+                        """
+                        INSERT INTO product_field_values (product_id, field_id, field_value)
+                        VALUES (%s, %s, %s)
+                        ON CONFLICT (product_id, field_id)
+                        DO UPDATE SET field_value = EXCLUDED.field_value
+                        """,
+                        (product_id, field_id, str(value or "").strip()),
+                    )
+    finally:
+        conn.close()
+
+
 def add_offline_product(
     business_id,
     product_name,
@@ -479,10 +571,11 @@ def record_sale_secure(
                         + float(item["quantity"])
                     )
 
+                product_snapshots = {}
                 for product_id, quantity in quantities_by_product.items():
                     cursor.execute(
                         """
-                        SELECT stock_quantity
+                        SELECT stock_quantity, buying_price, quantity_unit
                         FROM products
                         WHERE product_id = %s AND business_id = %s
                         FOR UPDATE
@@ -490,11 +583,26 @@ def record_sale_secure(
                         (product_id, business_id),
                     )
                     product = cursor.fetchone()
+                    if (
+                        product is not None
+                        and offline_sale_id is not None
+                        and any(
+                            item["product_id"] == product_id
+                            and item.get("quantity_unit")
+                            and str(item["quantity_unit"]).strip().casefold()
+                            != str(product["quantity_unit"] or "item").strip().casefold()
+                            for item in sale_items_list
+                        )
+                    ):
+                        raise ValueError(
+                            "This offline sale was kept on the device because the product unit changed. Sync offline sales before changing a product's unit."
+                        )
                     if product is None or (
                         offline_sale_id is None
                         and quantity > product["stock_quantity"]
                     ):
                         return None
+                    product_snapshots[product_id] = dict(product)
 
                 total_amount = sum(
                     float(item["quantity"]) * float(item["unit_price"])
@@ -563,12 +671,31 @@ def record_sale_secure(
 
                 for item in sale_items_list:
                     quantity = float(item["quantity"])
+                    product = product_snapshots[item["product_id"]]
+                    unit_buying_price = float(
+                        item.get("unit_buying_price", product["buying_price"])
+                    )
+                    quantity_unit = str(
+                        item.get("quantity_unit") or product["quantity_unit"] or "item"
+                    ).strip() or "item"
+                    if not math.isfinite(unit_buying_price) or unit_buying_price < 0:
+                        raise ValueError("Sale buying prices must be finite and zero or greater.")
                     cursor.execute(
                         """
-                        INSERT INTO sale_items (sale_id, product_id, quantity, unit_price)
-                        VALUES (%s, %s, %s, %s)
+                        INSERT INTO sale_items (
+                            sale_id, product_id, quantity, unit_price,
+                            unit_buying_price, quantity_unit
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s)
                         """,
-                        (sale_id, item["product_id"], quantity, item["unit_price"]),
+                        (
+                            sale_id,
+                            item["product_id"],
+                            quantity,
+                            item["unit_price"],
+                            unit_buying_price,
+                            quantity_unit,
+                        ),
                     )
                     cursor.execute(
                         """
@@ -624,17 +751,20 @@ def record_purchase(
         with conn.transaction():
             with conn.cursor() as cursor:
                 _assert_business_owner(cursor, business_id, owner_email)
+                product_units = {}
                 for item in purchase_items_list:
                     cursor.execute(
                         """
-                        SELECT 1 FROM products
+                        SELECT quantity_unit FROM products
                         WHERE product_id = %s AND business_id = %s
                         FOR UPDATE
                         """,
                         (item["product_id"], business_id),
                     )
-                    if cursor.fetchone() is None:
+                    product = cursor.fetchone()
+                    if product is None:
                         raise PermissionError("Product not found in this business.")
+                    product_units[item["product_id"]] = product["quantity_unit"] or "item"
 
                 total_cost = sum(
                     float(item["quantity_added"])
@@ -657,15 +787,16 @@ def record_purchase(
                         """
                         INSERT INTO purchase_items (
                             purchase_id, product_id, quantity_added,
-                            unit_buying_price
+                            unit_buying_price, quantity_unit
                         )
-                        VALUES (%s, %s, %s, %s)
+                        VALUES (%s, %s, %s, %s, %s)
                         """,
                         (
                             purchase_id,
                             item["product_id"],
                             quantity,
                             item["unit_buying_price"],
+                            product_units[item["product_id"]],
                         ),
                     )
                     cursor.execute(

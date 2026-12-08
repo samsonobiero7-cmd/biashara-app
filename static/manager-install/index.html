@@ -8,7 +8,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="Biashara">
     <meta name="apple-mobile-web-app-status-bar-style" content="black">
-    <link rel="manifest" href="./manifest.json">
+    <link rel="manifest" href="./manifest.json?v=9">
     <link rel="icon" type="image/png" href="../icon-192.png?v=6">
     <link rel="apple-touch-icon" sizes="180x180" href="../apple-touch-icon.png?v=6">
     <title>Biashara Manager</title>
@@ -19,6 +19,8 @@
           document.documentElement.style.colorScheme = 'light';
           const themeColor = document.querySelector('meta[name="theme-color"]');
           if (themeColor) themeColor.content = '#f5f8f6';
+          const manifest = document.querySelector('link[rel="manifest"]');
+          if (manifest) manifest.href = './manifest-light.json?v=9';
         }
       } catch (_) {}
     </script>
@@ -60,7 +62,6 @@
         height: 76px;
         border-radius: 20px;
         box-shadow: 0 12px 34px rgba(0, 0, 0, 0.26);
-        animation: logo-pulse 1.1s ease-in-out infinite;
       }
 
       h1 {
@@ -75,23 +76,6 @@
       }
       :root[data-theme="light"] p { color: #56655b; }
 
-      .progress {
-        height: 4px;
-        margin: 28px auto 18px;
-        overflow: hidden;
-        border-radius: 4px;
-        background: #26342b;
-      }
-
-      .progress span {
-        display: block;
-        width: 40%;
-        height: 100%;
-        border-radius: inherit;
-        background: #69c48a;
-        animation: loading 1s ease-in-out infinite alternate;
-      }
-
       a {
         display: inline-block;
         margin-top: 20px;
@@ -105,26 +89,6 @@
         outline-offset: 4px;
       }
 
-      @keyframes loading {
-        from {
-          transform: translateX(0);
-        }
-
-        to {
-          transform: translateX(150%);
-        }
-      }
-
-      @keyframes logo-pulse {
-        0%, 100% { transform: scale(.96); }
-        50% { transform: scale(1); }
-      }
-
-      @media (prefers-reduced-motion: reduce) {
-        .progress span, img {
-          animation: none;
-        }
-      }
     </style>
   </head>
   <body>
@@ -134,9 +98,6 @@
       <p id="launch-message">
         On iPhone, tap Share, then Add to Home Screen to install Biashara.
       </p>
-      <div id="progress" class="progress" role="progressbar" aria-label="Opening Biashara" hidden>
-        <span></span>
-      </div>
       <p id="launch-help">When opened from your Home Screen, this will launch Manager.</p>
       <a href="../../../">Open Biashara Manager</a>
     </main>
@@ -149,11 +110,14 @@
         document.getElementById("launch-message").textContent =
           "Opening your business manager…";
         document.getElementById("launch-help").hidden = true;
-        document.getElementById("progress").hidden = false;
-        window.setTimeout(() => window.location.replace(new URL(
-          "../../../?embed=true&embed_options=dark_theme&embed_options=hide_loading_screen",
+        const savedLightTheme = document.cookie
+          .split(';')
+          .some((part) => part.trim() === 'biashara_theme=light');
+        const themeOption = savedLightTheme ? 'light_theme' : 'dark_theme';
+        window.location.replace(new URL(
+          `../../../?embed=true&embed_options=${themeOption}&embed_options=hide_loading_screen`,
           window.location.href
-        ).href), 320);
+        ).href);
       }
     </script>
   </body>

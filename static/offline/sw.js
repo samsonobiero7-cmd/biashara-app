@@ -1,9 +1,9 @@
-const CACHE_NAME = "biashara-offline-shell-v17";
+const CACHE_NAME = "biashara-offline-shell-v18";
 const APP_FILES = [
   "./index.html",
-  "./app.js?v=17",
-  "./styles.css?v=17",
-  "./manifest.json?v=17",
+  "./app.js?v=18",
+  "./styles.css?v=18",
+  "./manifest.json?v=18",
   "../logo.png",
   "../icon-192.png",
   "../icon-512.png",
