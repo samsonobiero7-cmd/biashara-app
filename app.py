@@ -977,6 +977,7 @@ def get_business_products(bid, owner_email):
                        FROM product_field_values pfv
                        JOIN business_fields bf ON bf.field_id = pfv.field_id
                        WHERE pfv.product_id = p.product_id
+                         AND bf.business_id = p.business_id
                    ), '{}'::jsonb) AS attributes
             FROM products p
             JOIN businesses b ON b.business_id = p.business_id
@@ -1486,17 +1487,18 @@ def get_business_report_data(bid, owner_email):
 
         cur.execute(
             """
-            SELECT sale_day, product_name, payment_method,
+            SELECT v.sale_day, v.product_name, v.payment_method,
                    SUM(total) AS total,
                    SUM(estimated_profit) AS estimated_profit,
-                   GROUPING(sale_day, product_name, payment_method) AS group_mask
-            FROM daily_sales_view
-            WHERE business_id = %s
+                   GROUPING(v.sale_day, v.product_name, v.payment_method) AS group_mask
+            FROM daily_sales_view v
+            JOIN businesses b ON b.business_id = v.business_id
+            WHERE v.business_id = %s AND b.owner_email = %s
             GROUP BY GROUPING SETS (
-                (sale_day), (product_name), (payment_method), ()
+                (v.sale_day), (v.product_name), (v.payment_method), ()
             )
             """,
-            (bid,),
+            (bid, owner_email),
         )
         daily_sales = []
         top_products = []
@@ -1518,13 +1520,14 @@ def get_business_report_data(bid, owner_email):
 
         cur.execute(
             """
-            SELECT category, SUM(amount) AS amount
-            FROM expenses
-            WHERE business_id = %s
-            GROUP BY category
-            ORDER BY category
+            SELECT e.category, SUM(e.amount) AS amount
+            FROM expenses e
+            JOIN businesses b ON b.business_id = e.business_id
+            WHERE e.business_id = %s AND b.owner_email = %s
+            GROUP BY e.category
+            ORDER BY e.category
             """,
-            (bid,),
+            (bid, owner_email),
         )
         expenses_by_category = [dict(row) for row in cur.fetchall()]
 

@@ -23,10 +23,17 @@ def get_database_url():
 
 
 def get_db_connection():
-    return psycopg.connect(
-        get_database_url(),
-        connect_timeout=10,
-        prepare_threshold=None,
-        row_factory=dict_row,
-        sslmode="require",
-    )
+    try:
+        return psycopg.connect(
+            get_database_url(),
+            connect_timeout=5,
+            prepare_threshold=None,
+            row_factory=dict_row,
+            sslmode="require",
+        )
+    except psycopg.OperationalError:
+        st.warning(
+            "Biashara cannot reach your business records right now. Check your internet connection and reload the app. "
+            "Offline checkout sales stay saved on this device until you reconnect."
+        )
+        st.stop()

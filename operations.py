@@ -302,7 +302,9 @@ def get_business_product_field_values(business_id, owner_email):
                 SELECT pfv.product_id, bf.field_name, pfv.field_value
                 FROM product_field_values pfv
                 JOIN products p ON p.product_id = pfv.product_id
-                JOIN business_fields bf ON bf.field_id = pfv.field_id
+                JOIN business_fields bf
+                  ON bf.field_id = pfv.field_id
+                 AND bf.business_id = p.business_id
                 WHERE p.business_id = %s
                 ORDER BY pfv.product_id, bf.field_id
                 """,
@@ -986,6 +988,9 @@ def get_owner_backup(owner_email):
         "product_field_values": """
             SELECT pfv.* FROM product_field_values pfv
             JOIN products p ON p.product_id = pfv.product_id
+            JOIN business_fields bf
+              ON bf.field_id = pfv.field_id
+             AND bf.business_id = p.business_id
             JOIN businesses b ON b.business_id = p.business_id
             WHERE b.owner_email = %s ORDER BY pfv.product_id, pfv.field_id
         """,
