@@ -2181,6 +2181,11 @@ elif page == "Products":
     with tab3:
         st.markdown("### Give this business its own product fields" if lang == "en" else "### Weka sifa maalum za bidhaa")
         st.caption("For example: brand, size, wattage, grain variety, colour or model." if lang == "en" else "Kwa mfano: kampuni, ukubwa, rangi au aina.")
+        st.caption(
+            "This list is for extra details. A measurement like kg or litres belongs to a product; change it under Edit a product."
+            if lang == "en"
+            else "Orodha hii ni ya maelezo ya ziada. Kipimo kama kg au lita ni cha bidhaa; kibadilishe kwenye Hariri bidhaa."
+        )
         current = extra_fields
         if current:
             st.write(("Current attributes: **" if lang == "en" else "Sifa za sasa: **") + ", ".join(current) + "**")
@@ -2221,31 +2226,31 @@ elif page == "Products":
                         if lang == "en"
                         else "Kufuta sifa pia kunafuta thamani yake iliyohifadhiwa kwa kila bidhaa ya biashara hii."
                     )
-                    typed_attribute = st.text_input(
-                        "Type the attribute name to confirm" if lang == "en" else "Andika jina la sifa kuthibitisha",
+                    confirm_attribute_delete = st.checkbox(
+                        "I understand; delete this attribute and its saved values"
+                        if lang == "en"
+                        else "Nimeelewa; futa sifa hii na thamani zake",
                         key=f"delete_attribute_confirm_{biz['business_id']}_{selected_attribute}",
                     )
                     delete_attribute_clicked = st.form_submit_button(
-                        "Delete attribute" if lang == "en" else "Futa sifa"
+                        "Delete selected attribute" if lang == "en" else "Futa sifa iliyochaguliwa",
+                        disabled=not confirm_attribute_delete,
                     )
                 if delete_attribute_clicked:
-                    if typed_attribute.strip().casefold() != selected_attribute.casefold():
-                        st.error("The name does not match." if lang == "en" else "Jina halilingani.")
+                    try:
+                        operations.delete_business_field(
+                            biz["business_id"], selected_attribute, owner_email
+                        )
+                    except ValueError as error:
+                        st.error(str(error))
                     else:
-                        try:
-                            operations.delete_business_field(
-                                biz["business_id"], selected_attribute, owner_email
-                            )
-                        except ValueError as error:
-                            st.error(str(error))
-                        else:
-                            get_business_products.clear()
-                            st.success(
-                                f"'{selected_attribute}' was deleted from this business."
-                                if lang == "en"
-                                else f"'{selected_attribute}' imefutwa kwa biashara hii."
-                            )
-                            st.rerun()
+                        get_business_products.clear()
+                        st.success(
+                            f"'{selected_attribute}' was deleted from this business."
+                            if lang == "en"
+                            else f"'{selected_attribute}' imefutwa kwa biashara hii."
+                        )
+                        st.rerun()
         else:
             st.info("No custom attributes added yet for this shop." if lang == "en" else "Hakuna sifa maalum zilizoongezwa bado.")
         with st.form("add_attribute", clear_on_submit=True):
