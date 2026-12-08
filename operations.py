@@ -201,6 +201,32 @@ def get_business_fields(business_id, owner_email):
         conn.close()
 
 
+def get_business_product_field_values(business_id, owner_email):
+    """Return saved custom attribute values for products in one owned business."""
+    owner_email = _normalized_email(owner_email)
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            _assert_business_owner(cursor, business_id, owner_email)
+            cursor.execute(
+                """
+                SELECT pfv.product_id, bf.field_name, pfv.field_value
+                FROM product_field_values pfv
+                JOIN products p ON p.product_id = pfv.product_id
+                JOIN business_fields bf ON bf.field_id = pfv.field_id
+                WHERE p.business_id = %s
+                ORDER BY pfv.product_id, bf.field_id
+                """,
+                (business_id,),
+            )
+            values = {}
+            for row in cursor.fetchall():
+                values.setdefault(int(row["product_id"]), {})[row["field_name"]] = row["field_value"]
+            return values
+    finally:
+        conn.close()
+
+
 def add_product_with_custom_fields(
     business_id,
     product_name,
@@ -210,6 +236,7 @@ def add_product_with_custom_fields(
     owner_email,
     supplier_id=None,
     reorder_level=5.0,
+    quantity_unit="item",
     custom_fields=None,
 ):
     owner_email = _normalized_email(owner_email)
@@ -222,9 +249,9 @@ def add_product_with_custom_fields(
                     """
                     INSERT INTO products (
                         business_id, product_name, buying_price, selling_price,
-                        stock_quantity, reorder_level
+                        stock_quantity, reorder_level, quantity_unit
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
                     RETURNING product_id
                     """,
                     (
@@ -234,6 +261,7 @@ def add_product_with_custom_fields(
                         selling_price,
                         stock_quantity,
                         reorder_level,
+                        str(quantity_unit or "item").strip() or "item",
                     ),
                 )
                 product_id = cursor.fetchone()["product_id"]
@@ -276,6 +304,7 @@ def add_offline_product(
     owner_email,
     offline_product_id,
     reorder_level=5.0,
+    quantity_unit="item",
 ):
     owner_email = _normalized_email(owner_email)
     try:
@@ -337,9 +366,9 @@ def add_offline_product(
                     """
                     INSERT INTO products (
                         business_id, product_name, buying_price, selling_price,
-                        stock_quantity, reorder_level, offline_product_id
+                        stock_quantity, reorder_level, quantity_unit, offline_product_id
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (offline_product_id)
                         WHERE offline_product_id IS NOT NULL
                     DO NOTHING
@@ -352,6 +381,7 @@ def add_offline_product(
                         selling_price,
                         stock_quantity,
                         reorder_level,
+                        str(quantity_unit or "item").strip() or "item",
                         offline_product_id,
                     ),
                 )

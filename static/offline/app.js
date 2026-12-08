@@ -226,7 +226,7 @@ function renderProducts() {
     const nameKey = normalizeProductSuggestion(product.product_name);
     let value = product.product_name;
     if (countsByName.get(nameKey) > 1) {
-      value += ` — ${product.stock_quantity} in stock, ${formatMoney(product.selling_price)}`;
+      value += ` — ${product.stock_quantity} ${product.quantity_unit || "item"} in stock, ${formatMoney(product.selling_price)}`;
     }
     const baseValue = value;
     let suffix = 2;
@@ -237,7 +237,7 @@ function renderProducts() {
 
     const option = document.createElement("option");
     option.value = value;
-    option.label = `${product.product_name} — ${product.stock_quantity} packs/items in stock`;
+    option.label = `${product.product_name} — ${product.stock_quantity} ${product.quantity_unit || "item"} in stock`;
     suggestions.append(option);
     productsBySuggestion.set(normalizeProductSuggestion(value), product);
   });
@@ -252,7 +252,7 @@ function updateProductSelection() {
   const hint = document.getElementById("product-hint");
   if (product) {
     priceInput.value = Number(product.selling_price || 0);
-    hint.textContent = `${product.product_name}: ${product.stock_quantity} packs/items saved on this device.`;
+    hint.textContent = `${product.product_name}: ${product.stock_quantity} ${product.quantity_unit || "item"} saved on this device.`;
     return;
   }
 
@@ -485,7 +485,7 @@ async function addItemToCart() {
     .filter((item) => cartItemProductKey(item) === selectedKey)
     .reduce((sum, item) => sum + item.quantity, 0);
   if (quantity + alreadyInCart > Number(product.stock_quantity)) {
-    message.textContent = `Only ${product.stock_quantity} packs/items are in this device's saved stock.`;
+    message.textContent = `Only ${product.stock_quantity} ${product.quantity_unit || "item"} are in this device's saved stock.`;
     return;
   }
 

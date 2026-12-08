@@ -44,8 +44,13 @@ def create_biashara_database(schema_fingerprint=None):
                     selling_price DOUBLE PRECISION NOT NULL DEFAULT 0,
                     stock_quantity DOUBLE PRECISION NOT NULL DEFAULT 0,
                     reorder_level DOUBLE PRECISION NOT NULL DEFAULT 5,
+                    quantity_unit TEXT NOT NULL DEFAULT 'item',
                     offline_product_id UUID
                 )
+            """)
+            cursor.execute("""
+                ALTER TABLE products
+                ADD COLUMN IF NOT EXISTS quantity_unit TEXT NOT NULL DEFAULT 'item'
             """)
             cursor.execute("""
                 ALTER TABLE products
@@ -169,7 +174,8 @@ def create_biashara_database(schema_fingerprint=None):
                     si.quantity * (si.unit_price - COALESCE(p.buying_price, 0))
                         AS estimated_profit,
                     s.payment_method,
-                    s.payment_reference
+                    s.payment_reference,
+                    p.quantity_unit
                 FROM sales s
                 JOIN sale_items si ON s.sale_id = si.sale_id
                 JOIN products p ON si.product_id = p.product_id

@@ -2,7 +2,7 @@
   "name": "Biashara Business Manager",
   "short_name": "Biashara",
   "id": "/",
-  "start_url": "/?embed=true&embed_options=dark_theme&embed_options=hide_loading_screen",
+  "start_url": "/app/static/manager-install/index.html?launch=1",
   "scope": "/",
   "display": "standalone",
   "background_color": "#111813",

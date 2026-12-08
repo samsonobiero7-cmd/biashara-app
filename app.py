@@ -195,7 +195,7 @@ st.html("""
     ring.setAttribute('aria-hidden', 'true');
     const logo = hostDocument.createElement('img');
     logo.className = 'splash-mark';
-    logo.src = appStaticUrl('icon-192.png?v=7');
+    logo.src = appStaticUrl('icon-192.png?v=8');
     logo.alt = '';
     const name = hostDocument.createElement('div');
     name.className = 'splash-name';
@@ -232,14 +232,14 @@ st.html("""
     content: 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
   });
   upsert('link[rel="manifest"]', 'link', {
-    rel: 'manifest', href: appStaticUrl('manifest.json?v=7')
+    rel: 'manifest', href: appStaticUrl('manifest.json?v=8')
   });
   upsert('link[rel="icon"]', 'link', {
-    rel: 'icon', type: 'image/png', href: appStaticUrl('icon-192.png?v=7')
+    rel: 'icon', type: 'image/png', href: appStaticUrl('icon-192.png?v=8')
   });
   upsert('link[rel="apple-touch-icon"]', 'link', {
     rel: 'apple-touch-icon', sizes: '180x180',
-    href: appStaticUrl('apple-touch-icon.png?v=7')
+    href: appStaticUrl('apple-touch-icon.png?v=8')
   });
   upsert('meta[name="apple-mobile-web-app-capable"]', 'meta', {
     name: 'apple-mobile-web-app-capable', content: 'yes'
@@ -276,6 +276,9 @@ st.html("""
       .viewerBadge_text__1JaDK,
       [class*="viewerBadge_container"],
       [class*="viewerBadge_link"],
+      [data-testid*="viewerBadge"],
+      [class*="viewerBadge"],
+      [class*="stDeployButton"],
       a[href*="share.streamlit.io/user/"],
       a[href*="streamlit.io/cloud"] {
         display: none !important;
@@ -283,6 +286,28 @@ st.html("""
         pointer-events: none !important;
       }
     `;
+    const hideHostCredits = () => {
+      hostDocument.querySelectorAll(
+        'footer, #viewerBadge, [data-testid*="viewerBadge"], [class*="viewerBadge"], ' +
+        '[data-testid="stAppDeployButton"], [class*="stDeployButton"], ' +
+        'a[href*="streamlit.io"], a[href*="github.com"]'
+      ).forEach((element) => {
+        const text = (element.innerText || element.getAttribute('aria-label') || '').trim();
+        const href = element.getAttribute('href') || '';
+        if (element.tagName === 'FOOTER' || /streamlit|github/i.test(href) ||
+            /created by|made with streamlit|streamlit community cloud|fork/i.test(text)) {
+          element.style.setProperty('display', 'none', 'important');
+          element.style.setProperty('visibility', 'hidden', 'important');
+        }
+      });
+    };
+    hideHostCredits();
+    if (!hostWindow.__biasharaHostCreditsObserver) {
+      hostWindow.__biasharaHostCreditsObserver = new hostWindow.MutationObserver(hideHostCredits);
+      hostWindow.__biasharaHostCreditsObserver.observe(hostDocument.documentElement, {
+        childList: true, subtree: true
+      });
+    }
   } catch (_) {
     // The app remains usable if its hosting wrapper blocks parent access.
   }
@@ -878,7 +903,7 @@ def get_business_products(bid, owner_email):
         cur = conn.cursor()
         cur.execute("""
             SELECT p.product_id, p.product_name, p.buying_price, p.selling_price,
-                   p.stock_quantity, p.reorder_level,
+                   p.stock_quantity, p.reorder_level, p.quantity_unit,
                    p.offline_product_id::text AS offline_product_id
             FROM products p
             JOIN businesses b ON b.business_id = p.business_id
@@ -922,7 +947,7 @@ def get_business_overview_data(bid, owner_email, today):
 
         cur.execute(
             """
-            SELECT v.sale_id, v.sale_day, v.sale_date, v.product_name,
+            SELECT v.sale_id, v.sale_day, v.sale_date, v.product_name, v.quantity_unit,
                    v.quantity, v.unit_price, v.buying_price, v.total,
                    v.estimated_profit, v.payment_method, v.payment_reference
             FROM daily_sales_view v
@@ -940,7 +965,7 @@ def get_business_overview_data(bid, owner_email, today):
         cur.execute(
             """
             SELECT p.product_id, p.product_name, p.buying_price, p.selling_price,
-                   p.stock_quantity, p.reorder_level,
+                   p.stock_quantity, p.reorder_level, p.quantity_unit,
                    p.offline_product_id::text AS offline_product_id
             FROM products p
             JOIN businesses b ON b.business_id = p.business_id
@@ -1087,6 +1112,7 @@ def sync_offline_sales(business, products, lang):
                 owner_email=owner_email,
                 offline_product_id=client_product_id,
                 reorder_level=product.get("reorder_level", 5.0),
+                quantity_unit=product.get("quantity_unit", "item"),
             )
         except (PermissionError, ValueError) as error:
             product_errors.append(str(error))
@@ -1254,7 +1280,7 @@ def get_business_sales(bid, owner_email, day_str=None, limit=None, offset=0):
         cur = conn.cursor()
         if day_str:
             query = """
-                SELECT sale_id, sale_day, sale_date, product_name, quantity,
+                SELECT sale_id, sale_day, sale_date, product_name, quantity, quantity_unit,
                        unit_price, buying_price, total, estimated_profit,
                        payment_method, payment_reference
                 FROM daily_sales_view v
@@ -1265,7 +1291,7 @@ def get_business_sales(bid, owner_email, day_str=None, limit=None, offset=0):
             params = (bid, owner_email, date.fromisoformat(day_str))
         else:
             query = """
-                SELECT sale_id, sale_day, sale_date, product_name, quantity,
+                SELECT sale_id, sale_day, sale_date, product_name, quantity, quantity_unit,
                        unit_price, buying_price, total, estimated_profit,
                        payment_method, payment_reference
                 FROM daily_sales_view v
@@ -1645,12 +1671,13 @@ if page == "Overview":
         st.markdown(f"### {t('recent_sales', lang)}")
         if recent_sales:
             df_recent = pd.DataFrame(recent_sales)[[
-                "sale_day", "product_name", "quantity", "unit_price", "total", "payment_method"
+                "sale_day", "product_name", "quantity", "quantity_unit", "unit_price", "total", "payment_method"
             ]].rename(
                 columns={
                     "sale_day": "Date" if lang == "en" else "Tarehe",
                     "product_name": "Product" if lang == "en" else "Bidhaa",
                     "quantity": "Qty" if lang == "en" else "Idadi",
+                    "quantity_unit": "Unit" if lang == "en" else "Kipimo",
                     "unit_price": "Unit Price" if lang == "en" else "Bei",
                     "total": "Total (KSh)" if lang == "en" else "Jumla (KSh)",
                     "payment_method": "Paid Via" if lang == "en" else "Malipo"
@@ -1664,9 +1691,11 @@ if page == "Overview":
         if low_stock:
             for p in low_stock[:6]:
                 if lang == "en":
-                    st.warning(f"**{p['product_name']}** — {p['stock_quantity']:g} packs/items left (Alert below {p['reorder_level']:g})")
+                    unit = p.get("quantity_unit") or "item"
+                    st.warning(f"**{p['product_name']}** — {p['stock_quantity']:g} {unit} left (Alert below {p['reorder_level']:g} {unit})")
                 else:
-                    st.warning(f"**{p['product_name']}** — Zimebaki pakiti/vipande {p['stock_quantity']:g} (Tahadhari chini ya {p['reorder_level']:g})")
+                    unit = p.get("quantity_unit") or "kipimo"
+                    st.warning(f"**{p['product_name']}** — Zimebaki {p['stock_quantity']:g} {unit} (Tahadhari chini ya {p['reorder_level']:g} {unit})")
         else:
             st.success(t("all_caught_up", lang))
 
@@ -1768,6 +1797,9 @@ elif page == "Products":
     page_header(t("prod_title", lang), t("prod_sub", lang, biz=biz["business_name"]))
     products = get_business_products(biz["business_id"], owner_email)
     extra_fields = operations.get_business_fields(biz["business_id"], owner_email)
+    product_field_values = operations.get_business_product_field_values(
+        biz["business_id"], owner_email
+    )
     tab1, tab2, tab3 = st.tabs([t("tab_prod_list", lang), t("tab_add_prod", lang), t("tab_custom_attr", lang)])
     with tab1:
         if products:
@@ -1783,9 +1815,19 @@ elif page == "Products":
                 "product_name": "Product" if lang == "en" else "Bidhaa",
                 "buying_price": "Buying price (KSh)" if lang == "en" else "Bei ya kununua (KSh)",
                 "selling_price": "Selling price (KSh)" if lang == "en" else "Bei ya kuuza (KSh)",
-                "stock_quantity": "In stock (packs/items)" if lang == "en" else "Stoo (pakiti/vipande)",
+                "stock_quantity": "In stock" if lang == "en" else "Stoo",
                 "reorder_level": "Alert below" if lang == "en" else "Tahadhari chini ya"
             })
+            product_units = {int(p["product_id"]): p.get("quantity_unit") or "item" for p in products}
+            df.insert(
+                df.columns.get_loc("In stock" if lang == "en" else "Stoo") + 1,
+                "Unit" if lang == "en" else "Kipimo",
+                df["ID"].map(product_units),
+            )
+            for field_name in extra_fields:
+                df[field_name] = df["ID"].map(
+                    lambda product_id: product_field_values.get(int(product_id), {}).get(field_name, "")
+                )
             st.dataframe(df, use_container_width=True, hide_index=True)
             with st.expander("Delete a product" if lang == "en" else "Futa bidhaa"):
                 st.warning(
@@ -1843,13 +1885,20 @@ elif page == "Products":
                 t("prod_name_lbl", lang),
                 placeholder=t("prod_name_placeholder", lang)
             )
+            quantity_unit = st.text_input(
+                "Quantity unit" if lang == "en" else "Kipimo cha idadi",
+                value="item",
+                placeholder="e.g. kg, bag, piece",
+                help="Use kg, g, litre, bag, bottle, piece, or any unit that fits this product." if lang == "en" else "Tumia kg, g, lita, gunia, chupa, kipande au kipimo kingine kinachofaa."
+            )
             st.caption(t("prod_pack_help", lang))
             col1, col2 = st.columns(2)
-            qty = col1.number_input(t("opening_stock", lang), min_value=0.0, step=1.0, value=10.0)
-            reorder = col2.number_input(t("low_stock_at", lang), min_value=0.0, step=1.0, value=5.0)
+            unit_label = quantity_unit.strip() or ("unit" if lang == "en" else "kipimo")
+            qty = col1.number_input(f"Opening stock ({unit_label})" if lang == "en" else f"Stoo ya mwanzo ({unit_label})", min_value=0.0, step=0.1, value=10.0)
+            reorder = col2.number_input(f"Low-stock alert at ({unit_label})" if lang == "en" else f"Tahadhari ya stoo chini ya ({unit_label})", min_value=0.0, step=0.1, value=5.0)
             col3, col4 = st.columns(2)
-            buy = col3.number_input(t("buying_price", lang), min_value=0.0, step=1.0)
-            sell = col4.number_input(t("selling_price", lang), min_value=0.0, step=1.0)
+            buy = col3.number_input(f"Buying price per {unit_label} (KSh)" if lang == "en" else f"Bei ya kununua kwa {unit_label} (KSh)", min_value=0.0, step=1.0)
+            sell = col4.number_input(f"Selling price per {unit_label} (KSh)" if lang == "en" else f"Bei ya kuuza kwa {unit_label} (KSh)", min_value=0.0, step=1.0)
             extras = {}
             if extra_fields:
                 st.markdown("**Business-specific details**" if lang == "en" else "**Maelezo maalum ya biashara**")
@@ -1862,6 +1911,8 @@ elif page == "Products":
             if save:
                 if not name.strip():
                     st.error("Please enter a product name." if lang == "en" else "Tafadhali weka jina la bidhaa.")
+                elif not quantity_unit.strip():
+                    st.error("Please enter the unit, such as kg or piece." if lang == "en" else "Tafadhali weka kipimo, kama kg au kipande.")
                 else:
                     if sell < buy:
                         st.warning("Note: Selling price is lower than buying price." if lang == "en" else "Angalizo: Bei ya kuuza ni ndogo kuliko bei ya kununua.")
@@ -1873,6 +1924,7 @@ elif page == "Products":
                         stock_quantity=qty,
                         owner_email=owner_email,
                         reorder_level=reorder,
+                        quantity_unit=quantity_unit.strip(),
                         custom_fields=extras if extras else None
                     )
                     get_business_products.clear()
@@ -1937,16 +1989,17 @@ elif page == "Sales":
             chosen_product = product_map[chosen_name]
             if lang == "en":
                 st.caption(
-                    f"Available: **{chosen_product['stock_quantity']:g} packs/items** • "
-                    f"Standard price: **{money(chosen_product['selling_price'])}** per pack/item"
+                    f"Available: **{chosen_product['stock_quantity']:g} {chosen_product.get('quantity_unit') or 'item'}** • "
+                    f"Standard price: **{money(chosen_product['selling_price'])}** per {chosen_product.get('quantity_unit') or 'item'}"
                 )
             else:
                 st.caption(
-                    f"Zilizopo: **{chosen_product['stock_quantity']:g} pakiti/vipande** • "
-                    f"Bei ya kawaida: **{money(chosen_product['selling_price'])}** kwa pakiti/kipande"
+                    f"Zilizopo: **{chosen_product['stock_quantity']:g} {chosen_product.get('quantity_unit') or 'kipimo'}** • "
+                    f"Bei ya kawaida: **{money(chosen_product['selling_price'])}** kwa {chosen_product.get('quantity_unit') or 'kipimo'}"
                 )
             with st.form("record_sale_form", clear_on_submit=True):
-                qty = st.number_input(t("qty_sold", lang), min_value=1.0, value=1.0, step=1.0)
+                quantity_unit = chosen_product.get("quantity_unit") or "item"
+                qty = st.number_input(f"Quantity sold ({quantity_unit})" if lang == "en" else f"Idadi iliyouzwa ({quantity_unit})", min_value=0.01, value=1.0, step=0.1)
                 unit_price = st.number_input(
                     t("unit_price_lbl", lang),
                     min_value=0.0,
@@ -1968,7 +2021,7 @@ elif page == "Sales":
                 submit = st.form_submit_button(t("confirm_sale_btn", lang), type="primary", use_container_width=True)
                 if submit:
                     if qty > chosen_product["stock_quantity"]:
-                        st.error(f"Insufficient stock. Only {chosen_product['stock_quantity']:g} packs/items available." if lang == "en" else f"Stoo haitoshi. Zimebaki pakiti/vipande {chosen_product['stock_quantity']:g} pekee.")
+                        st.error(f"Insufficient stock. Only {chosen_product['stock_quantity']:g} {quantity_unit} available." if lang == "en" else f"Stoo haitoshi. Zimebaki {chosen_product['stock_quantity']:g} {quantity_unit} pekee.")
                     elif payment_method in ["M-Pesa", "Visa / Card", "Bank Transfer"] and not clean_ref:
                         st.error(f"Please provide a transaction reference code for {payment_method}." if lang == "en" else f"Tafadhali weka nambari ya muamala kwa {payment_method}.")
                     elif clean_ref and is_duplicate_reference(clean_ref, owner_email):
@@ -2007,12 +2060,13 @@ elif page == "Sales":
         sales = sales[:history_page_size]
         if sales:
             df_sales = pd.DataFrame(sales)[[
-                "sale_day", "product_name", "quantity", "unit_price", "total", "payment_method", "payment_reference"
+                "sale_day", "product_name", "quantity", "quantity_unit", "unit_price", "total", "payment_method", "payment_reference"
             ]].rename(
                 columns={
                     "sale_day": "Date" if lang == "en" else "Tarehe",
                     "product_name": "Product" if lang == "en" else "Bidhaa",
                     "quantity": "Qty" if lang == "en" else "Idadi",
+                    "quantity_unit": "Unit" if lang == "en" else "Kipimo",
                     "unit_price": "Unit Price" if lang == "en" else "Bei",
                     "total": "Total (KSh)" if lang == "en" else "Jumla (KSh)",
                     "payment_method": "Payment" if lang == "en" else "Malipo",
@@ -2131,9 +2185,10 @@ elif page == "Restocks":
         chosen_p = product_map[chosen_name]
         with st.form("restock_form", clear_on_submit=True):
             c1, c2 = st.columns(2)
-            qty_added = c1.number_input(t("qty_received", lang), min_value=1.0, value=10.0, step=1.0)
+            quantity_unit = chosen_p.get("quantity_unit") or "item"
+            qty_added = c1.number_input(f"Quantity received ({quantity_unit})" if lang == "en" else f"Idadi iliyopokelewa ({quantity_unit})", min_value=0.01, value=10.0, step=0.1)
             buy_cost = c2.number_input(
-                t("buying_price", lang),
+                f"Buying price per {quantity_unit} (KSh)" if lang == "en" else f"Bei ya kununua kwa {quantity_unit} (KSh)",
                 min_value=0.0,
                 value=float(chosen_p["buying_price"]),
                 step=1.0
@@ -2154,7 +2209,7 @@ elif page == "Restocks":
                     lang=lang
                 )
                 get_business_products.clear()
-                st.success(f"Added {qty_added:g} packs/items of {chosen_name} to stock." if lang == "en" else f"Zimeongezwa pakiti/vipande {qty_added:g} vya {chosen_name} kwenye stoo.")
+                st.success(f"Added {qty_added:g} {quantity_unit} of {chosen_name} to stock." if lang == "en" else f"Zimeongezwa {qty_added:g} {quantity_unit} ya {chosen_name} kwenye stoo.")
                 st.rerun()
 
 # ============================================================
@@ -2176,12 +2231,13 @@ elif page == "Daily records":
     with st.expander("See sales for this date" if lang == "en" else "Angalia mauzo ya tarehe hii", expanded=True):
         if sales:
             sales_df = pd.DataFrame(sales)[
-                ["sale_date", "product_name", "quantity", "unit_price", "total", "payment_method", "payment_reference"]
+                ["sale_date", "product_name", "quantity", "quantity_unit", "unit_price", "total", "payment_method", "payment_reference"]
             ].rename(
                 columns={
                     "sale_date": t("sales_col_date", lang),
                     "product_name": t("sales_col_product", lang),
                     "quantity": t("sales_col_quantity", lang),
+                    "quantity_unit": "Unit" if lang == "en" else "Kipimo",
                     "unit_price": t("sales_col_unit_price", lang),
                     "total": t("sales_col_total", lang),
                     "payment_method": t("sales_col_payment", lang),
