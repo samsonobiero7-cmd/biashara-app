@@ -6,11 +6,29 @@ from uuid import UUID
 from database import get_db_connection
 
 
+DISCRETE_QUANTITY_UNITS = {
+    "item", "items", "piece", "pieces", "pc", "pcs", "pair", "pairs", "set", "sets",
+    "box", "boxes", "pack", "packs", "packet", "packets", "sachet", "sachets",
+    "bottle", "bottles", "jerrycan", "jerrycans", "can", "cans", "bag", "bags",
+    "sack", "sacks", "debe", "debes", "gorogoro", "gorogoros", "tin", "tins",
+    "cup", "cups", "bucket", "buckets", "tray", "trays", "crate", "crates",
+    "carton", "cartons", "dozen", "sheet", "sheets", "portion", "portions",
+}
+
+
 def _normalized_email(owner_email):
     normalized = (owner_email or "").strip().lower()
     if not normalized:
         raise ValueError("A signed-in owner email is required.")
     return normalized
+
+
+def _validate_whole_quantity_for_unit(quantity, unit):
+    if (
+        str(unit or "").strip().casefold() in DISCRETE_QUANTITY_UNITS
+        and not math.isclose(float(quantity), round(float(quantity)), rel_tol=0.0, abs_tol=1e-9)
+    ):
+        raise ValueError(f"Use whole numbers when the product is measured in {unit}.")
 
 
 def _assert_business_owner(cursor, business_id, owner_email):
@@ -181,6 +199,77 @@ def register_business_fields(business_id, field_names, owner_email):
         conn.close()
 
 
+def rename_business_field(business_id, old_name, new_name, owner_email):
+    owner_email = _normalized_email(owner_email)
+    old_name = str(old_name or "").strip()
+    new_name = str(new_name or "").strip()
+    if not old_name or not new_name:
+        raise ValueError("Attribute name is required.")
+    conn = get_db_connection()
+    try:
+        with conn.transaction():
+            with conn.cursor() as cursor:
+                _assert_business_owner(cursor, business_id, owner_email)
+                cursor.execute(
+                    """
+                    SELECT field_id FROM business_fields
+                    WHERE business_id = %s AND field_name = %s
+                    FOR UPDATE
+                    """,
+                    (business_id, old_name),
+                )
+                field = cursor.fetchone()
+                if field is None:
+                    raise ValueError("Attribute not found for this business.")
+                cursor.execute(
+                    """
+                    SELECT 1 FROM business_fields
+                    WHERE business_id = %s AND LOWER(field_name) = LOWER(%s)
+                      AND field_id <> %s
+                    """,
+                    (business_id, new_name, field["field_id"]),
+                )
+                if cursor.fetchone():
+                    raise ValueError("An attribute with that name already exists.")
+                cursor.execute(
+                    "UPDATE business_fields SET field_name = %s WHERE field_id = %s",
+                    (new_name, field["field_id"]),
+                )
+    finally:
+        conn.close()
+
+
+def delete_business_field(business_id, field_name, owner_email):
+    owner_email = _normalized_email(owner_email)
+    field_name = str(field_name or "").strip()
+    conn = get_db_connection()
+    try:
+        with conn.transaction():
+            with conn.cursor() as cursor:
+                _assert_business_owner(cursor, business_id, owner_email)
+                cursor.execute(
+                    """
+                    SELECT field_id FROM business_fields
+                    WHERE business_id = %s AND field_name = %s
+                    FOR UPDATE
+                    """,
+                    (business_id, field_name),
+                )
+                field = cursor.fetchone()
+                if field is None:
+                    raise ValueError("Attribute not found for this business.")
+                cursor.execute(
+                    "DELETE FROM product_field_values WHERE field_id = %s",
+                    (field["field_id"],),
+                )
+                cursor.execute(
+                    "DELETE FROM business_fields WHERE field_id = %s",
+                    (field["field_id"],),
+                )
+    finally:
+        conn.close()
+
+
 def get_business_fields(business_id, owner_email):
     owner_email = _normalized_email(owner_email)
     conn = get_db_connection()
@@ -240,6 +329,9 @@ def add_product_with_custom_fields(
     custom_fields=None,
 ):
     owner_email = _normalized_email(owner_email)
+    quantity_unit = str(quantity_unit or "item").strip() or "item"
+    _validate_whole_quantity_for_unit(stock_quantity, quantity_unit)
+    _validate_whole_quantity_for_unit(reorder_level, quantity_unit)
     conn = get_db_connection()
     try:
         with conn.transaction():
@@ -261,7 +353,7 @@ def add_product_with_custom_fields(
                         selling_price,
                         stock_quantity,
                         reorder_level,
-                        str(quantity_unit or "item").strip() or "item",
+                        quantity_unit,
                     ),
                 )
                 product_id = cursor.fetchone()["product_id"]
@@ -327,6 +419,8 @@ def update_product_with_custom_fields(
         for value in (buying_price, selling_price, stock_quantity, reorder_level)
     ):
         raise ValueError("Product prices and quantities must be finite and zero or greater.")
+    _validate_whole_quantity_for_unit(stock_quantity, quantity_unit)
+    _validate_whole_quantity_for_unit(reorder_level, quantity_unit)
 
     conn = get_db_connection()
     try:
@@ -416,6 +510,9 @@ def add_offline_product(
         for value in (buying_price, selling_price, stock_quantity, reorder_level)
     ):
         raise ValueError("Offline product values must be finite and zero or greater.")
+    quantity_unit = str(quantity_unit or "item").strip() or "item"
+    _validate_whole_quantity_for_unit(stock_quantity, quantity_unit)
+    _validate_whole_quantity_for_unit(reorder_level, quantity_unit)
 
     conn = get_db_connection()
     try:
@@ -473,7 +570,7 @@ def add_offline_product(
                         selling_price,
                         stock_quantity,
                         reorder_level,
-                        str(quantity_unit or "item").strip() or "item",
+                        quantity_unit,
                         offline_product_id,
                     ),
                 )
@@ -602,6 +699,11 @@ def record_sale_secure(
                         and quantity > product["stock_quantity"]
                     ):
                         return None
+                    for sale_item in sale_items_list:
+                        if sale_item["product_id"] == product_id:
+                            _validate_whole_quantity_for_unit(
+                                sale_item["quantity"], product["quantity_unit"] or "item"
+                            )
                     product_snapshots[product_id] = dict(product)
 
                 total_amount = sum(
@@ -743,8 +845,18 @@ def record_purchase(
     owner_email = _normalized_email(owner_email)
     if not purchase_items_list:
         raise ValueError("A purchase must contain at least one item.")
-    if any(float(item["quantity_added"]) <= 0 for item in purchase_items_list):
-        raise ValueError("Restock quantities must be greater than zero.")
+    if any(
+        not math.isfinite(float(item["quantity_added"]))
+        or float(item["quantity_added"]) <= 0
+        for item in purchase_items_list
+    ):
+        raise ValueError("Restock quantities must be finite and greater than zero.")
+    if any(
+        not math.isfinite(float(item["unit_buying_price"]))
+        or float(item["unit_buying_price"]) < 0
+        for item in purchase_items_list
+    ):
+        raise ValueError("Restock prices must be finite and zero or greater.")
 
     conn = get_db_connection()
     try:
@@ -765,12 +877,17 @@ def record_purchase(
                     if product is None:
                         raise PermissionError("Product not found in this business.")
                     product_units[item["product_id"]] = product["quantity_unit"] or "item"
+                    _validate_whole_quantity_for_unit(
+                        item["quantity_added"], product_units[item["product_id"]]
+                    )
 
                 total_cost = sum(
                     float(item["quantity_added"])
                     * float(item["unit_buying_price"])
                     for item in purchase_items_list
                 )
+                if not math.isfinite(total_cost):
+                    raise ValueError("Restock total must be a finite amount.")
                 cursor.execute(
                     """
                     INSERT INTO purchases (business_id, total_cost, notes)

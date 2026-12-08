@@ -849,6 +849,100 @@ def money(value):
     return f"KSh {float(value or 0):,.2f}"
 
 
+def quantity_unit_choices(business_type, product_name="", current_unit=""):
+    shop = str(business_type or "").strip().casefold()
+    product = str(product_name or "").strip().casefold()
+    common = [
+        "piece", "kg", "g", "mg", "tonne", "litre", "ml", "cl", "pack",
+        "packet", "sachet", "bag", "sack", "box", "carton", "bottle", "jerrycan",
+        "can", "bucket", "tin", "cup", "crate", "tray", "bunch", "dozen",
+        "pair", "set", "portion", "metre", "cm", "mm", "inch", "foot",
+        "roll", "coil", "length", "sheet", "square metre", "cubic metre",
+    ]
+    by_shop = {
+        "cereal": ["kg", "g", "sack", "bag", "debe", "gorogoro", "tin", "cup", "packet", "bucket", "piece"],
+        "grocery": ["piece", "kg", "g", "litre", "ml", "bottle", "packet", "bag", "tin", "crate", "bunch", "tray"],
+        "hardware": ["piece", "pair", "set", "box", "packet", "bag", "kg", "g", "tonne", "metre", "cm", "mm", "inch", "foot", "roll", "sheet", "litre"],
+        "electrical": ["piece", "pair", "set", "box", "pack", "metre", "cm", "mm", "inch", "foot", "roll", "coil", "length"],
+        "retail shop": common + ["dozen", "carton", "crate", "roll", "metre"],
+        "wholesale": ["piece", "carton", "crate", "box", "pack", "packet", "dozen", "kg", "g", "litre", "ml", "bag", "sack", "bottle", "jerrycan"],
+        "clothing": ["piece", "pair", "set", "dozen", "metre", "roll", "pack"],
+        "pharmacy": ["piece", "pack", "strip", "box", "bottle", "ml", "litre", "mg", "g", "tube"],
+        "agrovet": ["piece", "kg", "g", "bag", "packet", "sachet", "bottle", "ml", "litre"],
+        "restaurant": ["portion", "piece", "kg", "g", "litre", "ml", "bottle", "tray", "pack"],
+        "cosmetics": ["piece", "pack", "box", "bottle", "ml", "litre", "tube", "sachet"],
+    }
+    choices = by_shop.get(shop, common + ["sack", "tin", "debe", "dozen", "carton", "metre", "roll", "sheet"])
+    if any(word in product for word in ("maize", "rice", "beans", "flour", "cereal", "sugar", "wheat", "millet", "sorghum")):
+        choices = ["kg", "g", "sack", "bag", "debe", "gorogoro", "tin", "cup", "packet", "bucket", "piece"] + choices
+    elif any(word in product for word in ("oil", "milk", "water", "juice", "paint", "fuel", "soda")):
+        choices = ["litre", "ml", "bottle", "jerrycan", "can", "carton"] + choices
+    elif any(word in product for word in ("wire", "cable", "pipe", "rope", "chain", "hose")):
+        choices = ["metre", "cm", "mm", "roll", "coil", "length", "piece"] + choices
+    result = list(dict.fromkeys([*choices, "item"]))
+    current_unit = str(current_unit or "").strip()
+    if current_unit and current_unit.casefold() not in {item.casefold() for item in result}:
+        result.append(current_unit)
+    return result
+
+
+def quantity_step(unit):
+    discrete_units = {
+        "item", "items", "piece", "pieces", "pc", "pcs", "pair", "pairs",
+        "set", "sets", "box", "boxes", "pack", "packs", "packet", "packets",
+        "sachet", "sachets", "bottle", "bottles", "jerrycan", "jerrycans", "can",
+        "cans", "bag", "bags", "sack", "sacks", "debe", "debes", "gorogoro",
+        "gorogoros", "tin", "tins", "cup", "cups", "bucket", "buckets", "tray",
+        "trays", "crate", "crates", "carton", "cartons", "dozen", "sheet", "sheets",
+        "portion", "portions",
+    }
+    return 1.0 if str(unit or "").strip().casefold() in discrete_units else 0.1
+
+
+def quantity_unit_input(label, business_type, product_name, default, key):
+    choices = quantity_unit_choices(business_type, product_name, default)
+    custom_choice = "Other unit…"
+    options = [*choices, custom_choice]
+    default_value = str(default or "").strip()
+    selected = st.selectbox(
+        label,
+        options,
+        index=next(
+            (index for index, value in enumerate(options) if value.casefold() == default_value.casefold()),
+            0,
+        ),
+        key=f"{key}_choice",
+        help=(
+            "Suggestions depend on this shop and product. Choose Other unit to type any measurement you use."
+            if lang == "en"
+            else "Mapendekezo hutegemea aina ya biashara na bidhaa. Chagua kipimo kingine kuandika kipimo chochote unachotumia."
+        ),
+    )
+    if selected == custom_choice:
+        return st.text_input(
+            "Type the unit" if lang == "en" else "Andika kipimo",
+            value=default_value if default_value and default_value.casefold() not in {item.casefold() for item in choices} else "",
+            placeholder="e.g. litres, 20-litre jerrycan, coil",
+            key=f"{key}_custom",
+        ).strip()
+    return selected
+
+
+def product_picker_label(product):
+    attributes = product.get("attributes") or {}
+    details = ", ".join(
+        f"{name}: {value}"
+        for name, value in attributes.items()
+        if str(value or "").strip()
+    ) if isinstance(attributes, dict) else ""
+    unit = product.get("quantity_unit") or "item"
+    label = product.get("product_name", "Product")
+    if details:
+        label += f" — {details}"
+    label += f" ({product.get('stock_quantity', 0):g} {unit})"
+    return label
+
+
 # ---------- Database Helper Queries ----------
 @st.cache_data(ttl=10, show_spinner=False)
 def get_all_businesses(owner_email):
@@ -877,7 +971,13 @@ def get_business_products(bid, owner_email):
         cur.execute("""
             SELECT p.product_id, p.product_name, p.buying_price, p.selling_price,
                    p.stock_quantity, p.reorder_level, p.quantity_unit,
-                   p.offline_product_id::text AS offline_product_id
+                   p.offline_product_id::text AS offline_product_id,
+                   COALESCE((
+                       SELECT jsonb_object_agg(bf.field_name, pfv.field_value)
+                       FROM product_field_values pfv
+                       JOIN business_fields bf ON bf.field_id = pfv.field_id
+                       WHERE pfv.product_id = p.product_id
+                   ), '{}'::jsonb) AS attributes
             FROM products p
             JOIN businesses b ON b.business_id = p.business_id
             WHERE p.business_id = %s AND b.owner_email = %s
@@ -1755,7 +1855,7 @@ elif page == "Businesses":
             )
             kind = st.selectbox(
                 t("biz_cat_lbl", lang),
-                ["Grocery", "Hardware", "Electrical", "Cereal", "Retail shop", "Other"],
+                ["Grocery", "Hardware", "Electrical", "Cereal", "Retail shop", "Wholesale", "Clothing", "Pharmacy", "Agrovet", "Restaurant", "Cosmetics", "Other"],
                 key="new_business_type",
             )
             st.form_submit_button(
@@ -1805,41 +1905,105 @@ elif page == "Products":
                     lambda product_id: product_field_values.get(int(product_id), {}).get(field_name, "")
                 )
             st.dataframe(df, use_container_width=True, hide_index=True)
-            with st.expander("Edit a product" if lang == "en" else "Hariri bidhaa"):
+            with st.expander("＋ Add stock" if lang == "en" else "＋ Ongeza stoo"):
                 products_by_id = {int(item["product_id"]): item for item in products}
+                stock_product_id = st.selectbox(
+                    "Choose product" if lang == "en" else "Chagua bidhaa",
+                    list(products_by_id),
+                    format_func=lambda product_id: product_picker_label(products_by_id[product_id]),
+                    key=f"quick_restock_product_{biz['business_id']}",
+                )
+                stock_product = products_by_id[stock_product_id]
+                stock_unit = stock_product.get("quantity_unit") or "item"
+                st.caption(
+                    f"Current stock: {stock_product['stock_quantity']:g} {stock_unit}. Add stock in the same unit."
+                    if lang == "en"
+                    else f"Stoo ya sasa: {stock_product['stock_quantity']:g} {stock_unit}. Ongeza kwa kipimo hicho hicho."
+                )
+                with st.form(f"quick_restock_form_{biz['business_id']}"):
+                    add_stock_quantity = st.number_input(
+                        f"Quantity to add ({stock_unit})" if lang == "en" else f"Kiasi cha kuongeza ({stock_unit})",
+                        min_value=0.01,
+                        value=1.0,
+                        step=quantity_step(stock_unit),
+                        key=f"quick_restock_quantity_{biz['business_id']}_{stock_product_id}",
+                    )
+                    add_stock_cost = st.number_input(
+                        f"Buying price per {stock_unit} (KSh)" if lang == "en" else f"Bei ya kununua kwa {stock_unit} (KSh)",
+                        min_value=0.0,
+                        value=float(stock_product["buying_price"]),
+                        step=1.0,
+                        key=f"quick_restock_cost_{biz['business_id']}_{stock_product_id}",
+                    )
+                    add_stock_notes = st.text_input(
+                        "Supplier or delivery note" if lang == "en" else "Msambazaji au maelezo ya mzigo"
+                    )
+                    save_added_stock = st.form_submit_button(
+                        "Add to stock" if lang == "en" else "Ongeza stoo",
+                        type="primary",
+                        use_container_width=True,
+                    )
+                if save_added_stock:
+                    try:
+                        operations.record_purchase(
+                            business_id=biz["business_id"],
+                            purchase_items_list=[{
+                                "product_id": stock_product_id,
+                                "quantity_added": add_stock_quantity,
+                                "unit_buying_price": add_stock_cost,
+                            }],
+                            owner_email=owner_email,
+                            notes=add_stock_notes.strip() or "Quick stock addition",
+                            lang=lang,
+                        )
+                    except (PermissionError, ValueError) as error:
+                        st.error(str(error))
+                    else:
+                        get_business_products.clear()
+                        st.session_state.product_edit_notice = (
+                            f"Added {add_stock_quantity:g} {stock_unit} of {stock_product['product_name']}."
+                            if lang == "en"
+                            else f"Imeongezwa {add_stock_quantity:g} {stock_unit} ya {stock_product['product_name']}."
+                        )
+                        st.rerun()
+            with st.expander("Edit a product" if lang == "en" else "Hariri bidhaa"):
                 selected_edit_id = st.selectbox(
                     "Choose a product to edit" if lang == "en" else "Chagua bidhaa ya kuhariri",
                     list(products_by_id),
-                    format_func=lambda product_id: products_by_id[product_id]["product_name"],
+                    format_func=lambda product_id: product_picker_label(products_by_id[product_id]),
                     key=f"edit_product_select_{biz['business_id']}",
                 )
                 selected_edit_product = products_by_id[selected_edit_id]
+                edited_name = st.text_input(
+                    "Product name" if lang == "en" else "Jina la bidhaa",
+                    value=selected_edit_product["product_name"],
+                    key=f"edit_product_name_{selected_edit_id}",
+                )
+                edited_unit = quantity_unit_input(
+                    "Quantity unit" if lang == "en" else "Kipimo cha idadi",
+                    biz["business_type"],
+                    edited_name,
+                    selected_edit_product.get("quantity_unit") or "item",
+                    f"edit_product_unit_{selected_edit_id}",
+                )
                 with st.form(f"edit_product_form_{biz['business_id']}_{selected_edit_id}"):
-                    edited_name = st.text_input(
-                        "Product name" if lang == "en" else "Jina la bidhaa",
-                        value=selected_edit_product["product_name"],
-                    )
-                    edited_unit = st.text_input(
-                        "Quantity unit" if lang == "en" else "Kipimo cha idadi",
-                        value=selected_edit_product.get("quantity_unit") or "item",
-                        help=(
-                            "Sync offline sales before changing the unit. This relabels current stock; past sales and restocks keep their original unit."
-                            if lang == "en"
-                            else "Kubadilisha kipimo hubadilisha lebo ya stoo ya sasa. Mauzo na mizigo ya zamani hubaki na vipimo vya wakati huo."
-                        ),
+                    st.caption(
+                        "Sync offline sales before changing the unit. Current stock will use the selected unit; old transactions keep their recorded units."
+                        if lang == "en"
+                        else "Sawazisha mauzo ya nje ya mtandao kabla ya kubadilisha kipimo. Stoo ya sasa itatumia kipimo kipya; miamala ya zamani itahifadhi vipimo vyake."
                     )
                     edit_col1, edit_col2 = st.columns(2)
                     edited_stock = edit_col1.number_input(
                         f"Current stock ({edited_unit.strip() or 'unit'})" if lang == "en" else f"Stoo ya sasa ({edited_unit.strip() or 'kipimo'})",
                         min_value=0.0,
                         value=float(selected_edit_product["stock_quantity"]),
-                        step=0.1,
+                        step=quantity_step(edited_unit),
                     )
                     edited_reorder = edit_col2.number_input(
                         f"Low-stock alert ({edited_unit.strip() or 'unit'})" if lang == "en" else f"Tahadhari ya stoo ({edited_unit.strip() or 'kipimo'})",
                         min_value=0.0,
                         value=float(selected_edit_product["reorder_level"]),
-                        step=0.1,
+                        step=quantity_step(edited_unit),
                     )
                     edit_col3, edit_col4 = st.columns(2)
                     edited_buying_price = edit_col3.number_input(
@@ -1902,7 +2066,7 @@ elif page == "Products":
                     selected_product_id = st.selectbox(
                         "Product" if lang == "en" else "Bidhaa",
                         list(products_by_id),
-                        format_func=lambda product_id: products_by_id[product_id]["product_name"],
+                        format_func=lambda product_id: product_picker_label(products_by_id[product_id]),
                         key=f"delete_product_select_{biz['business_id']}",
                     )
                     typed_product_name = st.text_input(
@@ -1944,22 +2108,37 @@ elif page == "Products":
         if st.session_state.get("product_edit_notice"):
             st.success(st.session_state.pop("product_edit_notice"))
     with tab2:
+        add_product_name_key = f"add_product_name_{biz['business_id']}"
+        reset_add_form = st.session_state.pop("_reset_add_product_form", False)
+        if reset_add_form:
+            st.session_state[add_product_name_key] = ""
+            st.session_state[f"add_product_unit_{biz['business_id']}_choice"] = quantity_unit_choices(
+                biz["business_type"], "", ""
+            )[0]
+            st.session_state[f"add_product_unit_{biz['business_id']}_custom"] = ""
+        name = st.text_input(
+            t("prod_name_lbl", lang),
+            placeholder=t("prod_name_placeholder", lang),
+            key=add_product_name_key,
+        )
+        quantity_unit = quantity_unit_input(
+            "Quantity unit" if lang == "en" else "Kipimo cha idadi",
+            biz["business_type"],
+            name,
+            "",
+            f"add_product_unit_{biz['business_id']}",
+        )
+        unit_label = quantity_unit.strip() or ("unit" if lang == "en" else "kipimo")
+        st.caption(
+            f"Stock, alert levels, buying price and selling price below use {unit_label}."
+            if lang == "en"
+            else f"Stoo, tahadhari, bei ya kununua na kuuza hapa chini zitatumia {unit_label}."
+        )
+        st.caption(t("prod_pack_help", lang))
         with st.form("add_product", clear_on_submit=True):
-            name = st.text_input(
-                t("prod_name_lbl", lang),
-                placeholder=t("prod_name_placeholder", lang)
-            )
-            quantity_unit = st.text_input(
-                "Quantity unit" if lang == "en" else "Kipimo cha idadi",
-                value="item",
-                placeholder="e.g. kg, bag, piece",
-                help="Use kg, g, litre, bag, bottle, piece, or any unit that fits this product." if lang == "en" else "Tumia kg, g, lita, gunia, chupa, kipande au kipimo kingine kinachofaa."
-            )
-            st.caption(t("prod_pack_help", lang))
             col1, col2 = st.columns(2)
-            unit_label = quantity_unit.strip() or ("unit" if lang == "en" else "kipimo")
-            qty = col1.number_input(f"Opening stock ({unit_label})" if lang == "en" else f"Stoo ya mwanzo ({unit_label})", min_value=0.0, step=0.1, value=10.0)
-            reorder = col2.number_input(f"Low-stock alert at ({unit_label})" if lang == "en" else f"Tahadhari ya stoo chini ya ({unit_label})", min_value=0.0, step=0.1, value=5.0)
+            qty = col1.number_input(f"Opening stock ({unit_label})" if lang == "en" else f"Stoo ya mwanzo ({unit_label})", min_value=0.0, step=quantity_step(quantity_unit), value=10.0)
+            reorder = col2.number_input(f"Low-stock alert at ({unit_label})" if lang == "en" else f"Tahadhari ya stoo chini ya ({unit_label})", min_value=0.0, step=quantity_step(quantity_unit), value=5.0)
             col3, col4 = st.columns(2)
             buy = col3.number_input(f"Buying price per {unit_label} (KSh)" if lang == "en" else f"Bei ya kununua kwa {unit_label} (KSh)", min_value=0.0, step=1.0)
             sell = col4.number_input(f"Selling price per {unit_label} (KSh)" if lang == "en" else f"Bei ya kuuza kwa {unit_label} (KSh)", min_value=0.0, step=1.0)
@@ -1980,26 +2159,93 @@ elif page == "Products":
                 else:
                     if sell < buy:
                         st.warning("Note: Selling price is lower than buying price." if lang == "en" else "Angalizo: Bei ya kuuza ni ndogo kuliko bei ya kununua.")
-                    operations.add_product_with_custom_fields(
-                        business_id=biz["business_id"],
-                        product_name=name.strip(),
-                        buying_price=buy,
-                        selling_price=sell,
-                        stock_quantity=qty,
-                        owner_email=owner_email,
-                        reorder_level=reorder,
-                        quantity_unit=quantity_unit.strip(),
-                        custom_fields=extras if extras else None
-                    )
-                    get_business_products.clear()
-                    st.success(f"'{name.strip()}' saved to database." if lang == "en" else f"'{name.strip()}' imehifadhiwa.")
-                    st.rerun()
+                    try:
+                        operations.add_product_with_custom_fields(
+                            business_id=biz["business_id"],
+                            product_name=name.strip(),
+                            buying_price=buy,
+                            selling_price=sell,
+                            stock_quantity=qty,
+                            owner_email=owner_email,
+                            reorder_level=reorder,
+                            quantity_unit=quantity_unit.strip(),
+                            custom_fields=extras if extras else None
+                        )
+                    except ValueError as error:
+                        st.error(str(error))
+                    else:
+                        get_business_products.clear()
+                        st.session_state["_reset_add_product_form"] = True
+                        st.success(f"'{name.strip()}' saved to database." if lang == "en" else f"'{name.strip()}' imehifadhiwa.")
+                        st.rerun()
     with tab3:
         st.markdown("### Give this business its own product fields" if lang == "en" else "### Weka sifa maalum za bidhaa")
         st.caption("For example: brand, size, wattage, grain variety, colour or model." if lang == "en" else "Kwa mfano: kampuni, ukubwa, rangi au aina.")
         current = extra_fields
         if current:
             st.write(("Current attributes: **" if lang == "en" else "Sifa za sasa: **") + ", ".join(current) + "**")
+            with st.expander("Edit or delete an attribute" if lang == "en" else "Hariri au futa sifa"):
+                selected_attribute = st.selectbox(
+                    "Choose attribute" if lang == "en" else "Chagua sifa",
+                    current,
+                    key=f"manage_attribute_{biz['business_id']}",
+                )
+                with st.form(f"rename_attribute_{biz['business_id']}"):
+                    renamed_attribute = st.text_input(
+                        "New attribute name" if lang == "en" else "Jina jipya la sifa",
+                        value=selected_attribute,
+                        key=f"rename_attribute_value_{biz['business_id']}_{selected_attribute}",
+                    )
+                    rename_attribute_clicked = st.form_submit_button(
+                        "Save attribute name" if lang == "en" else "Hifadhi jina la sifa",
+                        type="primary",
+                    )
+                if rename_attribute_clicked:
+                    try:
+                        operations.rename_business_field(
+                            biz["business_id"], selected_attribute, renamed_attribute, owner_email
+                        )
+                    except ValueError as error:
+                        st.error(str(error))
+                    else:
+                        get_business_products.clear()
+                        st.success(
+                            "Attribute renamed. Existing product values were kept."
+                            if lang == "en"
+                            else "Sifa imepewa jina jipya. Thamani za bidhaa zimehifadhiwa."
+                        )
+                        st.rerun()
+                with st.form(f"delete_attribute_{biz['business_id']}"):
+                    st.warning(
+                        "Deleting an attribute also deletes its saved value from every product in this business."
+                        if lang == "en"
+                        else "Kufuta sifa pia kunafuta thamani yake iliyohifadhiwa kwa kila bidhaa ya biashara hii."
+                    )
+                    typed_attribute = st.text_input(
+                        "Type the attribute name to confirm" if lang == "en" else "Andika jina la sifa kuthibitisha",
+                        key=f"delete_attribute_confirm_{biz['business_id']}_{selected_attribute}",
+                    )
+                    delete_attribute_clicked = st.form_submit_button(
+                        "Delete attribute" if lang == "en" else "Futa sifa"
+                    )
+                if delete_attribute_clicked:
+                    if typed_attribute.strip().casefold() != selected_attribute.casefold():
+                        st.error("The name does not match." if lang == "en" else "Jina halilingani.")
+                    else:
+                        try:
+                            operations.delete_business_field(
+                                biz["business_id"], selected_attribute, owner_email
+                            )
+                        except ValueError as error:
+                            st.error(str(error))
+                        else:
+                            get_business_products.clear()
+                            st.success(
+                                f"'{selected_attribute}' was deleted from this business."
+                                if lang == "en"
+                                else f"'{selected_attribute}' imefutwa kwa biashara hii."
+                            )
+                            st.rerun()
         else:
             st.info("No custom attributes added yet for this shop." if lang == "en" else "Hakuna sifa maalum zilizoongezwa bado.")
         with st.form("add_attribute", clear_on_submit=True):
@@ -2014,6 +2260,7 @@ elif page == "Products":
                     operations.register_business_fields(
                         biz["business_id"], [attr.strip()], owner_email
                     )
+                    get_business_products.clear()
                     st.success(f"'{attr.strip()}' will now appear when adding products." if lang == "en" else f"'{attr.strip()}' itaonekana sasa ukiongeza bidhaa.")
                     st.rerun()
 
@@ -2048,9 +2295,13 @@ elif page == "Sales":
         if not products:
             st.info("Add products under **📦 Products & stock** before recording sales." if lang == "en" else "Ongeza bidhaa chini ya **📦 Bidhaa na stoo** kwanza.")
         else:
-            product_map = {p["product_name"]: p for p in products}
-            chosen_name = st.selectbox(t("what_did_you_sell", lang), list(product_map.keys()))
-            chosen_product = product_map[chosen_name]
+            products_by_id = {int(product["product_id"]): product for product in products}
+            chosen_product_id = st.selectbox(
+                t("what_did_you_sell", lang),
+                list(products_by_id),
+                format_func=lambda product_id: product_picker_label(products_by_id[product_id]),
+            )
+            chosen_product = products_by_id[chosen_product_id]
             if lang == "en":
                 st.caption(
                     f"Available: **{chosen_product['stock_quantity']:g} {chosen_product.get('quantity_unit') or 'item'}** • "
@@ -2063,12 +2314,15 @@ elif page == "Sales":
                 )
             with st.form("record_sale_form", clear_on_submit=True):
                 quantity_unit = chosen_product.get("quantity_unit") or "item"
-                qty = st.number_input(f"Quantity sold ({quantity_unit})" if lang == "en" else f"Idadi iliyouzwa ({quantity_unit})", min_value=0.01, value=1.0, step=0.1)
+                qty = st.number_input(f"Quantity sold ({quantity_unit})" if lang == "en" else f"Idadi iliyouzwa ({quantity_unit})", min_value=0.01, value=1.0, step=quantity_step(quantity_unit), key=f"sale_quantity_{chosen_product_id}")
                 unit_price = st.number_input(
-                    t("unit_price_lbl", lang),
+                    f"Selling price per {quantity_unit} (KSh)"
+                    if lang == "en"
+                    else f"Bei ya kuuza kwa {quantity_unit} (KSh)",
                     min_value=0.0,
                     value=float(chosen_product["selling_price"]),
-                    step=1.0
+                    step=1.0,
+                    key=f"sale_unit_price_{chosen_product_id}",
                 )
                 payment_options = ["Cash", "M-Pesa", "Visa / Card", "Bank Transfer"]
                 payment_method = st.selectbox(get_text("payment_method", lang=lang), payment_options)
@@ -2096,21 +2350,25 @@ elif page == "Sales":
                             "quantity": qty,
                             "unit_price": unit_price
                         }]
-                        sale_id = operations.record_sale_secure(
-                            business_id=biz["business_id"],
-                            sale_items_list=sale_items,
-                            owner_email=owner_email,
-                            payment_method=payment_method,
-                            payment_reference=clean_ref or None,
-                            lang=lang
-                        )
-                        if sale_id:
-                            get_business_products.clear()
-                            st.session_state[f"sales_history_page_{biz['business_id']}"] = 0
-                            st.success(f"Sale #{sale_id} recorded successfully! Total: {money(total)} ({payment_method})" if lang == "en" else f"Mauzo #{sale_id} yamerekodiwa! Jumla: {money(total)} ({payment_method})")
-                            st.rerun()
+                        try:
+                            sale_id = operations.record_sale_secure(
+                                business_id=biz["business_id"],
+                                sale_items_list=sale_items,
+                                owner_email=owner_email,
+                                payment_method=payment_method,
+                                payment_reference=clean_ref or None,
+                                lang=lang
+                            )
+                        except ValueError as error:
+                            st.error(str(error))
                         else:
-                            st.error("Could not record sale. Please verify stock levels." if lang == "en" else "Imeshindikana kurekodi mauzo. Hakikisha stoo ipo.")
+                            if sale_id:
+                                get_business_products.clear()
+                                st.session_state[f"sales_history_page_{biz['business_id']}"] = 0
+                                st.success(f"Sale #{sale_id} recorded successfully! Total: {money(total)} ({payment_method})" if lang == "en" else f"Mauzo #{sale_id} yamerekodiwa! Jumla: {money(total)} ({payment_method})")
+                                st.rerun()
+                            else:
+                                st.error("Could not record sale. Please verify stock levels." if lang == "en" else "Imeshindikana kurekodi mauzo. Hakikisha stoo ipo.")
     with right:
         st.markdown(f"### {t('recent_sales', lang)}")
         sales_page_key = f"sales_history_page_{biz['business_id']}"
@@ -2244,37 +2502,46 @@ elif page == "Restocks":
     if not products:
         st.info("Add products under **📦 Products & stock** before recording restocks." if lang == "en" else "Ongeza bidhaa chini ya **📦 Bidhaa na stoo** kwanza.")
     else:
-        product_map = {p["product_name"]: p for p in products}
-        chosen_name = st.selectbox(t("select_prod_restock", lang), list(product_map.keys()))
-        chosen_p = product_map[chosen_name]
+        products_by_id = {int(product["product_id"]): product for product in products}
+        chosen_product_id = st.selectbox(
+            t("select_prod_restock", lang),
+            list(products_by_id),
+            format_func=lambda product_id: product_picker_label(products_by_id[product_id]),
+        )
+        chosen_p = products_by_id[chosen_product_id]
         with st.form("restock_form", clear_on_submit=True):
             c1, c2 = st.columns(2)
             quantity_unit = chosen_p.get("quantity_unit") or "item"
-            qty_added = c1.number_input(f"Quantity received ({quantity_unit})" if lang == "en" else f"Idadi iliyopokelewa ({quantity_unit})", min_value=0.01, value=10.0, step=0.1)
+            qty_added = c1.number_input(f"Quantity received ({quantity_unit})" if lang == "en" else f"Idadi iliyopokelewa ({quantity_unit})", min_value=0.01, value=10.0, step=quantity_step(quantity_unit), key=f"restock_quantity_{chosen_product_id}")
             buy_cost = c2.number_input(
                 f"Buying price per {quantity_unit} (KSh)" if lang == "en" else f"Bei ya kununua kwa {quantity_unit} (KSh)",
                 min_value=0.0,
                 value=float(chosen_p["buying_price"]),
-                step=1.0
+                step=1.0,
+                key=f"restock_cost_{chosen_product_id}",
             )
             notes = st.text_input(t("delivery_note", lang), placeholder="e.g. Wholesale delivery")
             submit = st.form_submit_button(t("confirm_restock_btn", lang), type="primary")
             if submit:
-                operations.record_purchase(
-                    business_id=biz["business_id"],
-                    supplier_id=None,
-                    purchase_items_list=[{
-                        "product_id": chosen_p["product_id"],
-                        "quantity_added": qty_added,
-                        "unit_buying_price": buy_cost
-                    }],
-                    notes=notes.strip(),
-                    owner_email=owner_email,
-                    lang=lang
-                )
-                get_business_products.clear()
-                st.success(f"Added {qty_added:g} {quantity_unit} of {chosen_name} to stock." if lang == "en" else f"Zimeongezwa {qty_added:g} {quantity_unit} ya {chosen_name} kwenye stoo.")
-                st.rerun()
+                try:
+                    operations.record_purchase(
+                        business_id=biz["business_id"],
+                        supplier_id=None,
+                        purchase_items_list=[{
+                            "product_id": chosen_p["product_id"],
+                            "quantity_added": qty_added,
+                            "unit_buying_price": buy_cost
+                        }],
+                        notes=notes.strip(),
+                        owner_email=owner_email,
+                        lang=lang
+                    )
+                except (PermissionError, ValueError) as error:
+                    st.error(str(error))
+                else:
+                    get_business_products.clear()
+                    st.success(f"Added {qty_added:g} {quantity_unit} of {chosen_p['product_name']} to stock." if lang == "en" else f"Zimeongezwa {qty_added:g} {quantity_unit} ya {chosen_p['product_name']} kwenye stoo.")
+                    st.rerun()
 
 # ============================================================
 # 7. DAILY RECORDS

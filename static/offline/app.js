@@ -174,6 +174,17 @@ function formatMoney(value) {
   })}`;
 }
 
+function productAttributeSummary(product) {
+  const attributes = product && product.attributes;
+  if (!attributes || typeof attributes !== "object" || Array.isArray(attributes)) {
+    return "";
+  }
+  return Object.entries(attributes)
+    .filter(([, value]) => String(value || "").trim())
+    .map(([name, value]) => `${name}: ${value}`)
+    .join(", ");
+}
+
 function productKey(product) {
   return product.client_product_id
     ? `client:${product.client_product_id}`
@@ -225,8 +236,9 @@ function renderProducts() {
   activeCatalog.products.forEach((product) => {
     const nameKey = normalizeProductSuggestion(product.product_name);
     let value = product.product_name;
+    const attributeSummary = productAttributeSummary(product);
     if (countsByName.get(nameKey) > 1) {
-      value += ` — ${product.stock_quantity} ${product.quantity_unit || "item"} in stock, ${formatMoney(product.selling_price)}`;
+      value += ` — ${attributeSummary || `${product.stock_quantity} ${product.quantity_unit || "item"} in stock, ${formatMoney(product.selling_price)}`}`;
     }
     const baseValue = value;
     let suffix = 2;
@@ -237,7 +249,7 @@ function renderProducts() {
 
     const option = document.createElement("option");
     option.value = value;
-    option.label = `${product.product_name} — ${product.stock_quantity} ${product.quantity_unit || "item"} in stock`;
+    option.label = `${product.product_name}${attributeSummary ? ` — ${attributeSummary}` : ""} — ${product.stock_quantity} ${product.quantity_unit || "item"} in stock`;
     suggestions.append(option);
     productsBySuggestion.set(normalizeProductSuggestion(value), product);
   });
@@ -252,16 +264,28 @@ function updateProductSelection() {
   const hint = document.getElementById("product-hint");
   const quantityLabel = document.getElementById("quantity-label");
   const priceLabel = document.getElementById("price-label");
+  const quantityInput = document.getElementById("quantity");
   if (product) {
     const unit = product.quantity_unit || "item";
+    const discreteUnits = new Set([
+      "item", "items", "piece", "pieces", "pc", "pcs", "pair", "pairs", "set", "sets",
+      "box", "boxes", "pack", "packs", "packet", "packets", "sachet", "sachets",
+      "bottle", "bottles", "jerrycan", "jerrycans", "can", "cans", "bag", "bags",
+      "sack", "sacks", "debe", "debes", "gorogoro", "gorogoros", "tin", "tins",
+      "cup", "cups", "bucket", "buckets", "tray", "trays", "crate", "crates",
+      "carton", "cartons", "dozen", "sheet", "sheets", "portion", "portions",
+    ]);
+    quantityInput.step = discreteUnits.has(unit.trim().toLowerCase()) ? "1" : "0.1";
     quantityLabel.textContent = `Quantity sold (${unit})`;
     priceLabel.textContent = `Price per ${unit} (KSh)`;
     priceInput.value = Number(product.selling_price || 0);
-    hint.textContent = `${product.product_name}: ${product.stock_quantity} ${unit} saved on this device.`;
+    const attributes = productAttributeSummary(product);
+    hint.textContent = `${product.product_name}${attributes ? ` — ${attributes}` : ""}: ${product.stock_quantity} ${unit} saved on this device.`;
     return;
   }
 
   quantityLabel.textContent = "Quantity sold";
+  quantityInput.step = "0.1";
   priceLabel.textContent = "Price per unit (KSh)";
   priceInput.value = "";
   hint.textContent = document.getElementById("product-input").value.trim()
@@ -284,7 +308,8 @@ function renderCart() {
     total += item.quantity * item.unit_price;
     const row = document.createElement("li");
     const label = document.createElement("span");
-    label.textContent = `${product.product_name} × ${item.quantity} ${item.quantity_unit || product.quantity_unit || "item"} — ${formatMoney(
+    const attributes = productAttributeSummary(product);
+    label.textContent = `${product.product_name}${attributes ? ` — ${attributes}` : ""} × ${item.quantity} ${item.quantity_unit || product.quantity_unit || "item"} — ${formatMoney(
       item.quantity * item.unit_price,
     )}`;
     const remove = document.createElement("button");
