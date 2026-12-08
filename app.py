@@ -20,7 +20,13 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-st.session_state.setdefault("biashara_theme", "dark")
+try:
+    saved_theme = st.context.cookies.get("biashara_theme", "")
+except Exception:
+    saved_theme = ""
+if saved_theme not in {"dark", "light"}:
+    saved_theme = "dark"
+st.session_state.setdefault("biashara_theme", saved_theme)
 
 
 def toggle_biashara_theme():
@@ -101,6 +107,12 @@ def render_theme_control(language):
             if (statusMeta) statusMeta.setAttribute('content', palette.color_scheme === 'light' ? 'default' : 'black');
           }} catch (_) {{}}
           try {{ localStorage.setItem('biashara-offline-theme-mode-v2', palette.color_scheme === 'light' ? 'light' : 'dark'); }} catch (_) {{}}
+          try {{
+            const host = window.parent;
+            const secure = host.location.protocol === 'https:' ? '; Secure' : '';
+            host.document.cookie = 'biashara_theme=' + palette.color_scheme +
+              '; Max-Age=31536000; Path=/; SameSite=Lax' + secure;
+          }} catch (_) {{}}
         }})();
         </script>""",
         unsafe_allow_javascript=True,
@@ -114,7 +126,8 @@ st.html("""
 <script>
 (() => {
   let hostDocument = document;
-  try { hostDocument = window.parent.document; } catch (_) {}
+  let hostWindow = window;
+  try { hostWindow = window.parent; hostDocument = hostWindow.document; } catch (_) {}
   const upsert = (selector, tag, attributes) => {
     let element = hostDocument.head.querySelector(selector);
     if (!element) {
@@ -126,8 +139,17 @@ st.html("""
     }
   };
   const appStaticUrl = (file) => new URL(`app/static/${file}`, window.location.href).href;
-  let isLightTheme = false;
-  try { isLightTheme = localStorage.getItem('biashara-offline-theme-mode-v2') === 'light'; } catch (_) {}
+  let savedTheme = '';
+  try {
+    const themeCookie = hostDocument.cookie.split(';')
+      .map((part) => part.trim())
+      .find((part) => part.startsWith('biashara_theme='));
+    savedTheme = themeCookie ? themeCookie.split('=')[1] : '';
+  } catch (_) {}
+  if (!savedTheme) {
+    try { savedTheme = hostWindow.localStorage.getItem('biashara-offline-theme-mode-v2') || ''; } catch (_) {}
+  }
+  const isLightTheme = savedTheme === 'light';
   const hostBackground = isLightTheme ? '#f5f8f6' : '#111813';
   const hostColorScheme = isLightTheme ? 'light' : 'dark';
   hostDocument.documentElement.style.backgroundColor = hostBackground;
@@ -137,6 +159,73 @@ st.html("""
   hostThemeStyle.id = 'biashara-host-theme';
   hostThemeStyle.textContent = `html,body,#root,.stApp,[data-testid="stApp"],[data-testid="stAppViewContainer"]{background-color:${hostBackground}!important;color-scheme:${hostColorScheme}!important}`;
   if (!hostDocument.getElementById(hostThemeStyle.id)) hostDocument.head.appendChild(hostThemeStyle);
+
+  if (!hostWindow.__biasharaLaunchSplashStarted && hostDocument.body) {
+    hostWindow.__biasharaLaunchSplashStarted = true;
+    const splashStyleId = 'biashara-launch-splash-style';
+    if (!hostDocument.getElementById(splashStyleId)) {
+      const splashStyle = hostDocument.createElement('style');
+      splashStyle.id = splashStyleId;
+      splashStyle.textContent =
+        '#biashara-launch-splash{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;' +
+        'background:' + hostBackground + ';color:' + (isLightTheme ? '#17231b' : '#eef5ef') + ';' +
+        'opacity:1;transition:opacity 220ms ease;pointer-events:auto;font-family:system-ui,-apple-system,Segoe UI,sans-serif}' +
+        '#biashara-launch-splash.is-hidden{opacity:0;pointer-events:none}' +
+        '#biashara-launch-splash .splash-content{display:grid;justify-items:center;gap:16px}' +
+        '#biashara-launch-splash .splash-mark{width:76px;height:76px;border-radius:20px;box-shadow:0 10px 34px rgba(0,0,0,.22);animation:biashara-splash-pulse 1.2s ease-in-out infinite}' +
+        '#biashara-launch-splash .splash-ring{position:absolute;width:96px;height:96px;border-radius:50%;border:2px solid rgba(22,118,74,.18);border-top-color:#16764a;animation:biashara-splash-spin 1.15s linear infinite}' +
+        '#biashara-launch-splash .splash-mark-wrap{position:relative;width:100px;height:100px;display:grid;place-items:center}' +
+        '#biashara-launch-splash .splash-name{font-size:20px;font-weight:700;letter-spacing:.2px}' +
+        '#biashara-launch-splash .splash-caption{margin-top:-10px;opacity:.68;font-size:13px}' +
+        '@keyframes biashara-splash-pulse{0%,100%{transform:scale(.96)}50%{transform:scale(1)}}' +
+        '@keyframes biashara-splash-spin{to{transform:rotate(360deg)}}' +
+        '@media(prefers-reduced-motion:reduce){#biashara-launch-splash .splash-mark,#biashara-launch-splash .splash-ring{animation:none}}';
+      hostDocument.head.appendChild(splashStyle);
+    }
+    const splash = hostDocument.createElement('div');
+    splash.id = 'biashara-launch-splash';
+    splash.setAttribute('role', 'status');
+    splash.setAttribute('aria-label', 'Opening Biashara');
+    const content = hostDocument.createElement('div');
+    content.className = 'splash-content';
+    const markWrap = hostDocument.createElement('div');
+    markWrap.className = 'splash-mark-wrap';
+    const ring = hostDocument.createElement('span');
+    ring.className = 'splash-ring';
+    ring.setAttribute('aria-hidden', 'true');
+    const logo = hostDocument.createElement('img');
+    logo.className = 'splash-mark';
+    logo.src = appStaticUrl('icon-192.png?v=7');
+    logo.alt = '';
+    const name = hostDocument.createElement('div');
+    name.className = 'splash-name';
+    name.textContent = 'Biashara';
+    const caption = hostDocument.createElement('div');
+    caption.className = 'splash-caption';
+    caption.textContent = 'Opening your business…';
+    markWrap.append(ring, logo);
+    content.append(markWrap, name, caption);
+    splash.appendChild(content);
+    hostDocument.body.appendChild(splash);
+
+    let splashFinished = false;
+    let readyObserver;
+    const hideSplash = () => {
+      if (splashFinished) return;
+      splashFinished = true;
+      readyObserver && readyObserver.disconnect();
+      splash.classList.add('is-hidden');
+      hostWindow.setTimeout(() => splash.remove(), 260);
+    };
+    const hideWhenReady = () => {
+      const appTitle = hostDocument.querySelector('[data-testid="stAppViewContainer"] h1');
+      if (appTitle) hostWindow.setTimeout(hideSplash, 180);
+    };
+    readyObserver = new hostWindow.MutationObserver(hideWhenReady);
+    readyObserver.observe(hostDocument.documentElement, { childList: true, subtree: true });
+    hostWindow.requestAnimationFrame(hideWhenReady);
+    hostWindow.setTimeout(hideSplash, 12000);
+  }
 
   upsert('meta[name="viewport"]', 'meta', {
     name: 'viewport',
