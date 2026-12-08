@@ -547,9 +547,13 @@ async function saveSaleOffline() {
     return;
   }
 
-  const paymentMethod = document.getElementById("payment-method").value;
   const paymentReference =
     document.getElementById("payment-reference").value.trim().toUpperCase();
+  const selectedPaymentMethod = document.getElementById("payment-method").value;
+  const paymentMethod =
+    selectedPaymentMethod === "Cash" && paymentReference
+      ? "M-Pesa"
+      : selectedPaymentMethod;
   if (paymentMethod !== "Cash" && !paymentReference) {
     message.textContent = "Add the payment reference for this payment method.";
     return;

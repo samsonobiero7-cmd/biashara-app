@@ -611,6 +611,13 @@ def record_sale_secure(
     offline_sale_date=None,
 ):
     owner_email = _normalized_email(owner_email)
+    payment_method = str(payment_method or "Cash").strip()
+    clean_reference = payment_reference.strip().upper() if payment_reference else None
+    if payment_method == "Cash" and clean_reference:
+        # A reference entered on the default Cash option is an M-Pesa code.
+        payment_method = "M-Pesa"
+    if payment_method != "Cash" and not clean_reference:
+        raise ValueError(f"A payment reference is required for {payment_method}.")
     if not sale_items_list:
         raise ValueError("A sale must contain at least one item.")
     if any(
@@ -712,9 +719,6 @@ def record_sale_secure(
                 )
                 if not math.isfinite(total_amount):
                     raise ValueError("Sale total must be a finite amount.")
-                clean_reference = (
-                    payment_reference.strip().upper() if payment_reference else None
-                )
                 if offline_sale_id is None:
                     cursor.execute(
                         """

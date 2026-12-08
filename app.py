@@ -1,6 +1,6 @@
 import streamlit as st
 import pandas as pd
-from datetime import date
+from datetime import date, timedelta
 import hashlib
 import json
 from pathlib import Path
@@ -1421,6 +1421,36 @@ def get_business_expenses(bid, owner_email, day_str=None, limit=None, offset=0):
         conn.close()
 
 
+def get_business_restocks(bid, owner_email, start_day, end_day):
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT pu.purchase_id, pu.purchase_date::date AS purchase_day,
+                   pu.purchase_date, p.product_name, pi.quantity_added,
+                   COALESCE(pi.quantity_unit, p.quantity_unit, 'item') AS quantity_unit,
+                   pi.unit_buying_price,
+                   pi.quantity_added * pi.unit_buying_price AS line_total,
+                   pu.notes
+            FROM purchases pu
+            JOIN businesses b ON b.business_id = pu.business_id
+            JOIN purchase_items pi ON pi.purchase_id = pu.purchase_id
+            JOIN products p ON p.product_id = pi.product_id
+            WHERE pu.business_id = %s AND b.owner_email = %s
+              AND pu.purchase_date >= %s AND pu.purchase_date < %s
+            ORDER BY pu.purchase_date DESC, p.product_name
+            """,
+            (bid, owner_email, start_day, end_day),
+        )
+        rows = [dict(row) for row in cur.fetchall()]
+        for row in rows:
+            row["purchase_day"] = row["purchase_day"].isoformat()
+        return rows
+    finally:
+        conn.close()
+
+
 def get_business_summary(bid, owner_email):
     conn = get_conn()
     try:
@@ -1727,7 +1757,8 @@ if page == "Overview":
     recent_sales = overview["recent_sales"]
     products = overview["products"]
     low_stock = [p for p in products if p["stock_quantity"] <= p["reorder_level"]]
-    a, b, c, d = st.columns(4)
+    a, b = st.columns(2)
+    c, d = st.columns(2)
     a.metric(t("todays_sales", lang), money(overview["todays_sales"]))
     b.metric(t("todays_expenses", lang), money(overview["todays_expenses"]))
     c.metric(t("products_count", lang), len(products))
@@ -2335,12 +2366,14 @@ elif page == "Sales":
                     get_text("payment_ref", lang=lang),
                     placeholder="e.g., QGH87XYZ12 (Required for M-Pesa/Card)"
                 )
+                clean_ref = payment_reference.strip().upper() if payment_reference else ""
+                if payment_method == "Cash" and clean_ref:
+                    payment_method = "M-Pesa"
                 total = qty * unit_price
                 if lang == "en":
                     st.info(f"Sale total: **{money(total)}** | Paid via: **{payment_method}**")
                 else:
                     st.info(f"Jumla ya mauzo: **{money(total)}** | Malipo: **{payment_method}**")
-                clean_ref = payment_reference.strip().upper() if payment_reference else ""
                 submit = st.form_submit_button(t("confirm_sale_btn", lang), type="primary", use_container_width=True)
                 if submit:
                     if qty > chosen_product["stock_quantity"]:
@@ -2557,18 +2590,43 @@ elif page == "Daily records":
     ds = chosen_date.isoformat()
     sales = get_business_sales(biz["business_id"], owner_email, day_str=ds)
     expenses = get_business_expenses(biz["business_id"], owner_email, day_str=ds)
+    next_day = chosen_date + timedelta(days=1)
+    month_start = chosen_date.replace(day=1)
+    next_month_start = (month_start.replace(day=28) + timedelta(days=4)).replace(day=1)
+    daily_restocks = get_business_restocks(
+        biz["business_id"], owner_email, chosen_date, next_day
+    )
+    month_restocks = get_business_restocks(
+        biz["business_id"], owner_email, month_start, next_month_start
+    )
     sales_sum = sum(s["total"] for s in sales)
     exp_sum = sum(e["amount"] for e in expenses)
-    a, b, c = st.columns(3)
+    daily_restock_total = sum(float(row["line_total"]) for row in daily_restocks)
+    month_restock_total = sum(float(row["line_total"]) for row in month_restocks)
+    a, b = st.columns(2)
     a.metric(t("sales_on_date", lang), money(sales_sum))
     b.metric(t("exp_on_date", lang), money(exp_sum))
-    c.metric(t("sales_less_exp", lang), money(sales_sum - exp_sum))
-    st.caption("This is a daily cashflow summary. Inventory restock costs and credit balances are tracked separately." if lang == "en" else "Huu ni muhtasari wa mtiririko wa fedha wa siku.")
+    c, d = st.columns(2)
+    c.metric("Restock costs" if lang == "en" else "Gharama za kuongeza stoo", money(daily_restock_total))
+    d.metric(
+        "Left after expenses and restocks" if lang == "en" else "Salio baada ya matumizi na stoo",
+        money(sales_sum - exp_sum - daily_restock_total),
+    )
+    st.caption("Daily totals include recorded restocks. The monthly section follows the month of the selected date." if lang == "en" else "Jumla ya siku inajumuisha bidhaa zilizoongezwa stoo. Sehemu ya mwezi hutumia mwezi wa tarehe iliyochaguliwa.")
     with st.expander("See sales for this date" if lang == "en" else "Angalia mauzo ya tarehe hii", expanded=True):
         if sales:
             sales_df = pd.DataFrame(sales)[
                 ["sale_date", "product_name", "quantity", "quantity_unit", "unit_price", "total", "payment_method", "payment_reference"]
-            ].rename(
+            ].copy()
+            sales_df["payment_details"] = [
+                f"{method} — {reference}"
+                if method != "Cash" and reference
+                else method
+                for method, reference in zip(
+                    sales_df["payment_method"], sales_df["payment_reference"]
+                )
+            ]
+            sales_df = sales_df.drop(columns=["payment_method", "payment_reference"]).rename(
                 columns={
                     "sale_date": t("sales_col_date", lang),
                     "product_name": t("sales_col_product", lang),
@@ -2576,8 +2634,7 @@ elif page == "Daily records":
                     "quantity_unit": "Unit" if lang == "en" else "Kipimo",
                     "unit_price": t("sales_col_unit_price", lang),
                     "total": t("sales_col_total", lang),
-                    "payment_method": t("sales_col_payment", lang),
-                    "payment_reference": t("sales_col_payment_reference", lang),
+                    "payment_details": t("sales_col_payment", lang),
                 }
             )
             st.dataframe(
@@ -2587,6 +2644,23 @@ elif page == "Daily records":
             )
         else:
             st.write("No sales recorded on this date." if lang == "en" else "Hakuna mauzo yaliyorekodiwa tarehe hii.")
+    with st.expander("Restocks for this date" if lang == "en" else "Bidhaa zilizoongezwa tarehe hii", expanded=True):
+        st.metric("Total restock cost" if lang == "en" else "Jumla ya gharama ya stoo", money(daily_restock_total))
+        if daily_restocks:
+            restock_df = pd.DataFrame(daily_restocks)[
+                ["purchase_date", "product_name", "quantity_added", "quantity_unit", "unit_buying_price", "line_total", "notes"]
+            ].rename(columns={
+                "purchase_date": "Time" if lang == "en" else "Muda",
+                "product_name": "Product" if lang == "en" else "Bidhaa",
+                "quantity_added": "Quantity added" if lang == "en" else "Kiasi kilichoongezwa",
+                "quantity_unit": "Unit" if lang == "en" else "Kipimo",
+                "unit_buying_price": "Cost per unit (KSh)" if lang == "en" else "Gharama kwa kipimo (KSh)",
+                "line_total": "Restock cost (KSh)" if lang == "en" else "Gharama ya stoo (KSh)",
+                "notes": "Supplier / note" if lang == "en" else "Msambazaji / maelezo",
+            })
+            st.dataframe(restock_df, use_container_width=True, hide_index=True)
+        else:
+            st.write("No restocks recorded on this date." if lang == "en" else "Hakuna bidhaa zilizoongezwa tarehe hii.")
     with st.expander("See expenses for this date" if lang == "en" else "Angalia matumizi ya tarehe hii", expanded=True):
         if expenses:
             st.dataframe(
@@ -2596,6 +2670,27 @@ elif page == "Daily records":
             )
         else:
             st.write("No expenses recorded on this date." if lang == "en" else "Hakuna matumizi yaliyorekodiwa tarehe hii.")
+    month_title = chosen_date.strftime("%B %Y")
+    with st.expander(
+        f"Restocks this month — {month_title}" if lang == "en" else f"Stoo iliyoongezwa mwezi huu — {month_title}",
+        expanded=True,
+    ):
+        st.metric("Restock costs this month" if lang == "en" else "Gharama ya stoo mwezi huu", money(month_restock_total))
+        if month_restocks:
+            month_df = pd.DataFrame(month_restocks)
+            monthly_products = (
+                month_df.groupby(["product_name", "quantity_unit"], as_index=False)
+                .agg(quantity_added=("quantity_added", "sum"), restock_cost=("line_total", "sum"))
+                .rename(columns={
+                    "product_name": "Product" if lang == "en" else "Bidhaa",
+                    "quantity_unit": "Unit" if lang == "en" else "Kipimo",
+                    "quantity_added": "Quantity added" if lang == "en" else "Kiasi kilichoongezwa",
+                    "restock_cost": "Restock cost (KSh)" if lang == "en" else "Gharama ya stoo (KSh)",
+                })
+            )
+            st.dataframe(monthly_products, use_container_width=True, hide_index=True)
+        else:
+            st.write("No restocks recorded this month." if lang == "en" else "Hakuna bidhaa zilizoongezwa mwezi huu.")
 
 # ============================================================
 # 8. REPORTS

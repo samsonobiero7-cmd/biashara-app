@@ -205,8 +205,13 @@ def create_biashara_database(schema_fingerprint=None):
                         si.unit_price - COALESCE(si.unit_buying_price, p.buying_price, 0)
                     )
                         AS estimated_profit,
-                    s.payment_method,
-                    s.payment_reference,
+                    CASE
+                        WHEN s.payment_method = 'Cash'
+                         AND NULLIF(BTRIM(s.payment_reference), '') IS NOT NULL
+                        THEN 'M-Pesa'
+                        ELSE s.payment_method
+                    END AS payment_method,
+                    NULLIF(BTRIM(s.payment_reference), '') AS payment_reference,
                     COALESCE(si.quantity_unit, p.quantity_unit) AS quantity_unit
                 FROM sales s
                 JOIN sale_items si ON s.sale_id = si.sale_id
