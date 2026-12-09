@@ -25,6 +25,41 @@ password.
 The current SQLite database is test data and is not imported into Supabase.
 The app's backup download is scoped to the signed-in owner's businesses.
 
+## Staged PWA preview
+
+The new Biashara PWA is a separate preview and does not replace the live
+Streamlit app. It uses the same Supabase database and the existing owner-email
+checks; the database URI and Google client secret are only used by the server.
+The first stage covers Google sign-in, businesses, products, overview, and
+online/offline sales. Expenses, restocks, daily records, and reports are not
+part of this preview yet.
+
+To run it locally, install `requirements-pwa.txt`, copy `.env.example` to
+`.env` in the repository root, and fill in the values there. `.env` is ignored
+by Git and must never be committed:
+
+- `APP_ENV=development`
+- `DATABASE_URL` with the same private Supabase connection URI used by the
+  current app
+- `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
+- `GOOGLE_REDIRECT_URI=http://localhost:8000/auth/callback`
+- `SESSION_SECRET` (optional for local development; production must use a long
+  random secret)
+
+Keep the `.env` file on this computer and do not paste its contents into chat.
+Add `http://localhost:8000/auth/callback` as an additional authorized redirect
+URI on the existing Google OAuth client; keep the deployed Streamlit callback
+in place. Start the preview with
+`py -3 -m uvicorn pwa_api:app --host 127.0.0.1 --port 8000`, then open
+`http://localhost:8000`. Do not deploy or switch users to the preview until
+authentication, data access, and offline-sale syncing have been verified.
+
+The PWA uses the existing checkout's `biashara-offline` IndexedDB name and
+schema and does not clear its offline queue. Browser storage is isolated by
+origin, so this localhost preview cannot read the live app's queue. Before
+moving users to a different production domain, open the existing app online
+and sync pending offline sales on each device.
+
 ## Offline checkout
 
 To install Biashara Manager on iPhone with the Biashara icon, open the install

@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 from datetime import date
 import hashlib
+import json
 from pathlib import Path
 import psycopg
 import setup_biashara
@@ -19,33 +20,109 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+st.session_state.setdefault("biashara_theme", "dark")
+
+
+def toggle_biashara_theme():
+    st.session_state["biashara_theme"] = (
+        "light" if st.session_state.get("biashara_theme", "dark") == "dark" else "dark"
+    )
+
+
+@st.fragment
+def render_theme_control(language):
+    theme = st.session_state.get("biashara_theme", "dark")
+    is_dark = theme == "dark"
+    if language == "sw":
+        help_text = "Badili kwenda mwonekano mwepesi" if is_dark else "Badili kwenda mwonekano wa giza"
+    else:
+        help_text = "Switch to light mode" if is_dark else "Switch to dark mode"
+
+    st.button(
+        "☀️" if is_dark else "🌙",
+        key="biashara_theme_toggle",
+        help=help_text,
+        on_click=toggle_biashara_theme,
+    )
+
+    palette = (
+        {
+            "color_scheme": "dark",
+            "background": "#111813",
+            "panel": "#1c2b21",
+            "text": "#eef5ef",
+            "border": "rgba(180, 200, 185, 0.2)",
+            "browser": "#111813",
+        }
+        if is_dark
+        else {
+            "color_scheme": "light",
+            "background": "#f5f8f6",
+            "panel": "#ffffff",
+            "text": "#17231b",
+            "border": "rgba(35, 65, 45, 0.16)",
+            "browser": "#f5f8f6",
+        }
+    )
+    st.html(
+        f"""<script>
+        (() => {{
+          const palette = {json.dumps(palette)};
+          const root = document.documentElement;
+          const tokens = {{
+            '--biz-bg': palette.background,
+            '--biz-panel': palette.panel,
+            '--biz-text': palette.text,
+            '--biz-border': palette.border,
+            '--background-color': palette.background,
+            '--secondary-background-color': palette.panel,
+            '--text-color': palette.text,
+            '--border-color': palette.border
+          }};
+          for (const [name, value] of Object.entries(tokens)) {{
+            root.style.setProperty(name, value);
+          }}
+          root.style.colorScheme = palette.color_scheme;
+          const themeMeta = document.querySelector('meta[name="theme-color"]');
+          if (themeMeta) themeMeta.setAttribute('content', palette.browser);
+        }})();
+        </script>""",
+        unsafe_allow_javascript=True,
+    )
+
 # ---------- Custom Mobile App Icon & PWA Manifest Links ----------
-# These tags must be in the document head for browsers to use Biashara's
-# manifest and icons when adding the app to a home screen. st.markdown places
-# HTML in the body, so use trusted JavaScript to update the real document head.
+# These tags must live in the outer page head (not Streamlit's component frame)
+# for mobile browsers to use Biashara's icon when adding it to a home screen.
 st.html("""
 <script>
 (() => {
+  let hostDocument = document;
+  try { hostDocument = window.parent.document; } catch (_) {}
   const upsert = (selector, tag, attributes) => {
-    let element = document.head.querySelector(selector);
+    let element = hostDocument.head.querySelector(selector);
     if (!element) {
-      element = document.createElement(tag);
-      document.head.appendChild(element);
+      element = hostDocument.createElement(tag);
+      hostDocument.head.appendChild(element);
     }
     for (const [name, value] of Object.entries(attributes)) {
       element.setAttribute(name, value);
     }
   };
+  const appStaticUrl = (file) => new URL(`app/static/${file}`, window.location.href).href;
 
+  upsert('meta[name="viewport"]', 'meta', {
+    name: 'viewport',
+    content: 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
+  });
   upsert('link[rel="manifest"]', 'link', {
-    rel: 'manifest', href: '/app/static/manifest.json?v=4'
+    rel: 'manifest', href: appStaticUrl('manifest.json?v=6')
   });
   upsert('link[rel="icon"]', 'link', {
-    rel: 'icon', type: 'image/png', href: '/app/static/icon-192.png?v=4'
+    rel: 'icon', type: 'image/png', href: appStaticUrl('icon-192.png?v=6')
   });
   upsert('link[rel="apple-touch-icon"]', 'link', {
     rel: 'apple-touch-icon', sizes: '180x180',
-    href: '/app/static/apple-touch-icon.png?v=4'
+    href: appStaticUrl('apple-touch-icon.png?v=6')
   });
   upsert('meta[name="apple-mobile-web-app-capable"]', 'meta', {
     name: 'apple-mobile-web-app-capable', content: 'yes'
@@ -53,9 +130,44 @@ st.html("""
   upsert('meta[name="apple-mobile-web-app-title"]', 'meta', {
     name: 'apple-mobile-web-app-title', content: 'Biashara'
   });
-  upsert('meta[name="theme-color"]', 'meta', {
-    name: 'theme-color', content: '#16764a'
+  upsert('meta[name="apple-mobile-web-app-status-bar-style"]', 'meta', {
+    name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent'
   });
+  upsert('meta[name="theme-color"]', 'meta', {
+    name: 'theme-color', content: '#111813'
+  });
+
+  // Community Cloud adds creator and Streamlit links outside the app frame.
+  // Hide those chrome links without affecting Biashara's own navigation.
+  try {
+    const styleId = 'biashara-hide-host-badges';
+    let style = hostDocument.getElementById(styleId);
+    if (!style) {
+      style = hostDocument.createElement('style');
+      style.id = styleId;
+      hostDocument.head.appendChild(style);
+    }
+    style.textContent = `
+      #GithubIcon, #MainMenu, #viewerBadge,
+      [data-testid="stAppDeployButton"],
+      [data-testid="stStatusWidget"],
+      [data-testid="stFooter"],
+      .viewerBadge_container__1QSob,
+      .styles_viewerBadge__1yB5_,
+      .viewerBadge_link__1S137,
+      .viewerBadge_text__1JaDK,
+      [class*="viewerBadge_container"],
+      [class*="viewerBadge_link"],
+      a[href*="share.streamlit.io/user/"],
+      a[href*="streamlit.io/cloud"] {
+        display: none !important;
+        visibility: hidden !important;
+        pointer-events: none !important;
+      }
+    `;
+  } catch (_) {
+    // The app remains usable if its hosting wrapper blocks parent access.
+  }
 })();
 </script>
 """, unsafe_allow_javascript=True)
@@ -63,10 +175,21 @@ st.html("""
 # ---------- Forest-Green & Clean Card Styling (Light/Dark Mode Compatible) ----------
 st.markdown("""
 <style>
-:root { --green:#16764a; }
+:root {
+  --green:#16764a; --biz-bg:#111813; --biz-panel:#1c2b21;
+  --biz-text:#eef5ef; --biz-border:rgba(180, 200, 185, 0.2);
+  color-scheme:dark;
+}
+html, body, .stApp, [data-testid="stAppViewContainer"] {
+  background-color:var(--biz-bg) !important; color:var(--biz-text) !important;
+}
+[data-testid="stSidebar"], [data-testid="stSidebarContent"] {
+  background-color:var(--biz-panel) !important; color:var(--biz-text) !important;
+}
+[data-testid="stHeader"] { background-color:var(--biz-bg) !important; }
 .block-container { padding-top:1.5rem; padding-bottom:3rem; max-width:1500px; }
 div[data-testid="stMetric"] {
-  border:1px solid rgba(128, 128, 128, 0.25); padding:16px;
+  border:1px solid var(--biz-border); background:var(--biz-panel); padding:16px;
   border-radius:14px;
 }
 .stButton > button, .stFormSubmitButton > button {
@@ -93,9 +216,52 @@ div[data-testid="stMetric"] {
 }
 .small-muted { color:#718078 !important; font-size:0.88rem; }
 div[data-testid="stDataFrame"] { border-radius:12px; }
+/* Keep page changes steady instead of animating each newly rendered block. */
+[data-testid="stAppViewContainer"], [data-testid="stAppViewBlockContainer"],
+[data-testid="stElementContainer"], [data-testid="stSidebar"],
+[data-testid="stSidebarContent"] {
+  animation:none !important; transition:none !important;
+}
 [data-testid="stToolbarActions"] { display:none !important; }
-[data-testid="stFooter"], [data-testid="stStatusWidget"] { display:none !important; }
+[data-testid="stFooter"], [data-testid="stStatusWidget"],
+[data-testid="stAppDeployButton"], #GithubIcon, #MainMenu, #viewerBadge,
+.viewerBadge_container__1QSob, .styles_viewerBadge__1yB5_,
+.viewerBadge_link__1S137, .viewerBadge_text__1JaDK,
+[class*="viewerBadge_container"], [class*="viewerBadge_link"] {
+  display:none !important; visibility:hidden !important; pointer-events:none !important;
+}
 footer { display:none !important; }
+@media (max-width: 640px) {
+  html, body, [data-testid="stAppViewContainer"] {
+    min-height:100vh; min-height:100dvh; overflow-x:hidden;
+  }
+  .block-container {
+    padding-top:max(1rem, env(safe-area-inset-top));
+    padding-right:1rem; padding-bottom:max(2rem, env(safe-area-inset-bottom));
+    padding-left:1rem;
+  }
+  section[data-testid="stSidebar"][aria-expanded="true"] {
+    width:min(86vw, 340px) !important;
+    min-width:min(86vw, 340px) !important;
+  }
+  [data-testid="stSidebarContent"] {
+    padding-top:max(0.75rem, env(safe-area-inset-top));
+    padding-bottom:max(1rem, env(safe-area-inset-bottom));
+  }
+  [data-testid="stSidebarCollapseButton"],
+  [data-testid="stSidebar"] button[aria-label*="sidebar"] {
+    min-width:48px !important; min-height:48px !important;
+  }
+  [data-testid="stSidebar"] [data-testid="stRadio"] label {
+    min-height:48px; padding:8px 10px; box-sizing:border-box;
+    align-items:center; font-size:1rem; white-space:normal;
+  }
+  [data-testid="stSidebar"] [data-testid="stRadio"] label p {
+    font-size:1rem; line-height:1.3; white-space:normal; overflow-wrap:anywhere;
+  }
+  input, textarea, select { font-size:16px !important; }
+  .stButton > button, .stFormSubmitButton > button { min-height:48px; }
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -338,6 +504,21 @@ def require_signed_in_owner():
 
 owner_email = require_signed_in_owner()
 
+# Keep offline checkout scoped to the account currently signed into this
+# browser. IndexedDB may contain catalogs from other accounts on this device.
+st.html(
+    f"""<script>
+    (() => {{
+      try {{
+        window.parent.localStorage.setItem(
+          "biashara-offline-active-owner-v1", {json.dumps(owner_email)}
+        );
+      }} catch (_) {{}}
+    }})();
+    </script>""",
+    unsafe_allow_javascript=True,
+)
+
 
 @st.cache_resource
 def initialize_biashara_database(schema_fingerprint):
@@ -354,10 +535,6 @@ try:
 except RuntimeError as error:
     st.error(str(error))
     st.stop()
-
-if "custom_attributes" not in st.session_state:
-    st.session_state.custom_attributes = {}
-
 
 def get_conn():
     return operations.get_db_connection()
@@ -948,12 +1125,22 @@ def get_business_report_data(bid, owner_email):
 
 # ---------- Sidebar ----------
 businesses = get_all_businesses(owner_email)
+business_names = {business["business_name"] for business in businesses}
+if st.session_state.get("active_business") not in business_names:
+    st.session_state.active_business = next(iter(business_names), None)
+if (
+    "business_selector" in st.session_state
+    and st.session_state.business_selector not in business_names
+):
+    st.session_state.pop("business_selector", None)
 with st.sidebar:
-    logo_col, title_col = st.columns([1, 4])
+    logo_col, title_col, theme_col = st.columns([1, 3.6, 0.8])
     with logo_col:
         st.image("logo.png", width=40)
     with title_col:
         st.markdown("## Biashara")
+    with theme_col:
+        render_theme_control(st.session_state.get("lang", "en"))
     lang_choice = st.selectbox(
         "Language / Lugha",
         ["English", "Kiswahili"],
@@ -963,13 +1150,15 @@ with st.sidebar:
     lang = "en" if lang_choice == "English" else "sw"
     st.session_state.lang = lang
 
-    st.caption(t("tagline", lang))
     st.divider()
     if businesses:
         biz_map = {b["business_name"]: b for b in businesses}
         names = list(biz_map.keys())
         default_idx = names.index(st.session_state["active_business"]) if st.session_state.get("active_business") in names else 0
-        chosen_name = st.selectbox(t("current_biz", lang), names, index=default_idx)
+        chosen_name = st.selectbox(
+            t("current_biz", lang), names, index=default_idx,
+            key="business_selector",
+        )
         st.session_state.active_business = chosen_name
         biz = biz_map[chosen_name]
     else:
@@ -987,6 +1176,53 @@ with st.sidebar:
         t("nav_reports", lang): "Reports",
     }
     page_labels = {page_name: label for label, page_name in pages.items()}
+
+    def set_navigation_page(page_name):
+        current_page = st.session_state.get("biashara_page", "Overview")
+        if current_page != page_name:
+            history = st.session_state.setdefault("_biashara_page_history", [])
+            if not history or history[-1] != current_page:
+                history.append(current_page)
+            del history[:-20]
+        st.session_state["biashara_page"] = page_name
+        st.session_state["_biashara_last_page"] = page_name
+
+    def navigate_to_page(page_name):
+        set_navigation_page(page_name)
+
+    def go_back():
+        history = st.session_state.setdefault("_biashara_page_history", [])
+        page_name = history.pop() if history else "Overview"
+        st.session_state["biashara_page"] = page_name
+        st.session_state["_biashara_last_page"] = page_name
+
+    def open_business(business_name):
+        st.session_state.active_business = business_name
+        st.session_state.business_selector = business_name
+        set_navigation_page("Products")
+
+    def add_business():
+        name = st.session_state["new_business_name"].strip()
+        if not name:
+            st.session_state.new_business_error = (
+                "Please enter a business name."
+                if lang == "en" else "Tafadhali weka jina la biashara."
+            )
+            return
+        kind = st.session_state["new_business_type"]
+        new_id = operations.register_business(
+            business_name=name,
+            business_type=kind,
+            owner_email=owner_email,
+        )
+        get_all_businesses.clear()
+        st.session_state.active_business = name
+        st.session_state.business_selector = name
+        st.session_state.new_business_notice = (
+            f"{name} has been added (ID: {new_id})."
+            if lang == "en" else f"{name} imeongezwa (ID: {new_id})."
+        )
+
     page = st.radio(
         "MENU",
         list(page_labels),
@@ -995,9 +1231,16 @@ with st.sidebar:
         bind="query-params",
         label_visibility="collapsed",
     )
+    last_page = st.session_state.get("_biashara_last_page")
+    if last_page is None:
+        st.session_state["_biashara_last_page"] = page
+    elif last_page != page:
+        history = st.session_state.setdefault("_biashara_page_history", [])
+        if not history or history[-1] != last_page:
+            history.append(last_page)
+        del history[:-20]
+        st.session_state["_biashara_last_page"] = page
     st.divider()
-    st.caption(t("sidebar_footer_1", lang))
-    st.caption(t("sidebar_footer_2", lang))
     st.download_button(
         "Download my data backup",
         data=lambda: operations.get_owner_backup(owner_email),
@@ -1010,11 +1253,24 @@ with st.sidebar:
         "./app/static/manager-install/index.html",
         width="stretch",
     )
+    signed_in_name = str(st.user.get("name", "")).strip()
+    signed_in_email = owner_email
     st.caption(
-        "On iPhone, open the install page in Safari and use Share → Add to Home Screen."
+        f"Signed in as **{signed_in_name or signed_in_email}**"
         if lang == "en"
-        else "Kwenye iPhone, fungua ukurasa wa kusakinisha katika Safari kisha uchague Share → Add to Home Screen."
+        else f"Umeingia kama **{signed_in_name or signed_in_email}**"
     )
+    st.caption(
+        "Switching opens Google’s account picker. Choose an account already on this phone or add another one."
+        if lang == "en"
+        else "Kubadilisha hufungua orodha ya akaunti za Google. Chagua akaunti iliyo kwenye simu au ongeza nyingine."
+    )
+    if st.button(
+        "Switch or add Google account" if lang == "en" else "Badili au ongeza akaunti ya Google",
+        key="switch_google_account",
+        use_container_width=True,
+    ):
+        st.login()
     st.button("Sign out", on_click=st.logout, use_container_width=True)
 
 if not biz and page != "Businesses":
@@ -1026,6 +1282,12 @@ if not biz and page != "Businesses":
 def page_header(title, subtitle):
     c1, c2 = st.columns([4, 1])
     with c1:
+        if page != "Overview":
+            st.button(
+                "← Back" if lang == "en" else "← Rudi",
+                key=f"page_back_{page}",
+                on_click=go_back,
+            )
         st.title(title)
         st.caption(subtitle)
     with c2:
@@ -1038,7 +1300,12 @@ def page_header(title, subtitle):
 # 1. OVERVIEW
 # ============================================================
 if page == "Overview":
-    page_header(t("overview_title", lang), t("overview_sub", lang, biz=biz["business_name"]))
+    profile_name = str(st.user.get("name", "")).strip().split()
+    profile_name = profile_name[0] if profile_name else owner_email.split("@", 1)[0]
+    greeting = (
+        f"Hello, {profile_name} 👋" if lang == "en" else f"Habari, {profile_name} 👋"
+    )
+    page_header(greeting, t("overview_sub", lang, biz=biz["business_name"]))
     overview = get_business_overview_data(
         biz["business_id"], owner_email, date.today()
     )
@@ -1050,6 +1317,15 @@ if page == "Overview":
     b.metric(t("todays_expenses", lang), money(overview["todays_expenses"]))
     c.metric(t("products_count", lang), len(products))
     d.metric(t("low_stock_items", lang), len(low_stock))
+    st.markdown("### Quick actions" if lang == "en" else "### Hatua za haraka")
+    st.button(
+        "＋  Record a sale" if lang == "en" else "＋  Rekodi mauzo",
+        key="overview_record_sale",
+        type="primary",
+        use_container_width=True,
+        on_click=navigate_to_page,
+        args=("Sales",),
+    )
     st.write("")
     left, right = st.columns([1.4, 1], gap="large")
     with left:
@@ -1086,6 +1362,10 @@ if page == "Overview":
 # ============================================================
 elif page == "Businesses":
     page_header(t("biz_title", lang), t("biz_sub", lang))
+    if st.session_state.get("new_business_error"):
+        st.error(st.session_state.pop("new_business_error"))
+    if st.session_state.get("new_business_notice"):
+        st.success(st.session_state.pop("new_business_notice"))
     left, right = st.columns([1.15, 1], gap="large")
     with left:
         st.markdown(f"### {t('your_businesses', lang)}")
@@ -1101,39 +1381,61 @@ elif page == "Businesses":
                         st.markdown(f"**{business['business_name']}**")
                         st.caption(business["business_type"])
                     with action_col:
-                        if st.button(
+                        st.button(
                             "Open" if lang == "en" else "Fungua",
                             key=f"open_business_{business['business_id']}",
                             type="primary",
                             use_container_width=True,
-                        ):
-                            st.session_state.active_business = business["business_name"]
-                            st.session_state.biashara_page = "Products"
+                            on_click=open_business,
+                            args=(business["business_name"],),
+                        )
+                with st.expander(
+                    (f"Delete {business['business_name']}" if lang == "en" else f"Futa {business['business_name']}"),
+                    icon="🗑️",
+                ):
+                    st.warning(
+                        "Deleting a business permanently removes its products, sales, expenses, restocks, and reports."
+                        if lang == "en"
+                        else "Kufuta biashara kutaondoa kabisa bidhaa, mauzo, matumizi, mizigo na ripoti zake."
+                    )
+                    with st.form(f"delete_business_{business['business_id']}"):
+                        business_confirmation = st.text_input(
+                            f"Type **{business['business_name']}** to confirm" if lang == "en"
+                            else f"Andika **{business['business_name']}** kuthibitisha"
+                        )
+                        delete_business_submit = st.form_submit_button(
+                            "Permanently delete business" if lang == "en" else "Futa biashara kabisa",
+                            type="primary",
+                            use_container_width=True,
+                        )
+                    if delete_business_submit:
+                        if business_confirmation.strip().casefold() != business["business_name"].strip().casefold():
+                            st.error("The name does not match. Nothing was deleted." if lang == "en" else "Jina halilingani. Hakuna kilichofutwa.")
+                        else:
+                            operations.delete_business(business["business_id"], owner_email)
+                            get_all_businesses.clear()
+                            get_business_products.clear()
+                            st.session_state.active_business = None
+                            st.session_state._biashara_page_history = []
                             st.rerun()
         else:
             st.info(t("no_biz_yet", lang))
     with right:
         st.markdown(f"### {t('add_a_biz', lang)}")
         with st.form("add_business", clear_on_submit=True):
-            name = st.text_input(t("biz_name_lbl", lang), placeholder="e.g. Mama Njeri's Shop")
+            name = st.text_input(
+                t("biz_name_lbl", lang), placeholder="e.g. Mama Njeri's Shop",
+                key="new_business_name",
+            )
             kind = st.selectbox(
                 t("biz_cat_lbl", lang),
-                ["Grocery", "Hardware", "Electrical", "Cereal", "Retail shop", "Other"]
+                ["Grocery", "Hardware", "Electrical", "Cereal", "Retail shop", "Other"],
+                key="new_business_type",
             )
-            submitted = st.form_submit_button(t("add_biz_btn", lang), type="primary", use_container_width=True)
-            if submitted:
-                if not name.strip():
-                    st.error("Please enter a business name." if lang == "en" else "Tafadhali weka jina la biashara.")
-                else:
-                    new_id = operations.register_business(
-                        business_name=name.strip(),
-                        business_type=kind,
-                        owner_email=owner_email,
-                    )
-                    get_all_businesses.clear()
-                    st.session_state.active_business = name.strip()
-                    st.success(f"{name.strip()} has been added (ID: {new_id})." if lang == "en" else f"{name.strip()} imeongezwa (ID: {new_id}).")
-                    st.rerun()
+            st.form_submit_button(
+                t("add_biz_btn", lang), type="primary", use_container_width=True,
+                on_click=add_business,
+            )
     st.caption(t("biz_caption", lang))
 
 # ============================================================
@@ -1142,6 +1444,7 @@ elif page == "Businesses":
 elif page == "Products":
     page_header(t("prod_title", lang), t("prod_sub", lang, biz=biz["business_name"]))
     products = get_business_products(biz["business_id"], owner_email)
+    extra_fields = operations.get_business_fields(biz["business_id"], owner_email)
     tab1, tab2, tab3 = st.tabs([t("tab_prod_list", lang), t("tab_add_prod", lang), t("tab_custom_attr", lang)])
     with tab1:
         if products:
@@ -1161,6 +1464,46 @@ elif page == "Products":
                 "reorder_level": "Alert below" if lang == "en" else "Tahadhari chini ya"
             })
             st.dataframe(df, use_container_width=True, hide_index=True)
+            with st.expander("Delete a product" if lang == "en" else "Futa bidhaa", icon="🗑️"):
+                st.warning(
+                    "Products with sales or restock history are protected so old records stay accurate. Sync offline sales before deleting products."
+                    if lang == "en"
+                    else "Bidhaa zenye historia ya mauzo au mizigo zinalindwa ili rekodi za zamani zibaki sahihi. Sawazisha mauzo ya nje ya mtandao kabla ya kufuta."
+                )
+                product_by_id = {int(product["product_id"]): product for product in products}
+                with st.form(f"delete_product_{biz['business_id']}"):
+                    selected_product_id = st.selectbox(
+                        "Product" if lang == "en" else "Bidhaa",
+                        list(product_by_id),
+                        format_func=lambda product_id: product_by_id[product_id]["product_name"],
+                    )
+                    selected_product_name = product_by_id[selected_product_id]["product_name"]
+                    product_confirmation = st.text_input(
+                        f"Type **{selected_product_name}** to confirm" if lang == "en"
+                        else f"Andika **{selected_product_name}** kuthibitisha"
+                    )
+                    delete_product_submit = st.form_submit_button(
+                        "Delete product" if lang == "en" else "Futa bidhaa",
+                        type="primary",
+                        use_container_width=True,
+                    )
+                if delete_product_submit:
+                    if product_confirmation.strip().casefold() != selected_product_name.strip().casefold():
+                        st.error("The name does not match. Nothing was deleted." if lang == "en" else "Jina halilingani. Hakuna kilichofutwa.")
+                    else:
+                        try:
+                            operations.delete_product(
+                                biz["business_id"], selected_product_id, owner_email
+                            )
+                        except ValueError as error:
+                            st.error(str(error))
+                        else:
+                            get_business_products.clear()
+                            st.success(
+                                f"{selected_product_name} was deleted." if lang == "en"
+                                else f"{selected_product_name} imefutwa."
+                            )
+                            st.rerun()
         else:
             st.info(t("no_prods_yet", lang))
     with tab2:
@@ -1176,7 +1519,6 @@ elif page == "Products":
             col3, col4 = st.columns(2)
             buy = col3.number_input(t("buying_price", lang), min_value=0.0, step=1.0)
             sell = col4.number_input(t("selling_price", lang), min_value=0.0, step=1.0)
-            extra_fields = st.session_state.custom_attributes.get(str(biz["business_id"]), [])
             extras = {}
             if extra_fields:
                 st.markdown("**Business-specific details**" if lang == "en" else "**Maelezo maalum ya biashara**")
@@ -1208,7 +1550,7 @@ elif page == "Products":
     with tab3:
         st.markdown("### Give this business its own product fields" if lang == "en" else "### Weka sifa maalum za bidhaa")
         st.caption("For example: brand, size, wattage, grain variety, colour or model." if lang == "en" else "Kwa mfano: kampuni, ukubwa, rangi au aina.")
-        current = st.session_state.custom_attributes.get(str(biz["business_id"]), [])
+        current = extra_fields
         if current:
             st.write(("Current attributes: **" if lang == "en" else "Sifa za sasa: **") + ", ".join(current) + "**")
         else:
@@ -1222,7 +1564,9 @@ elif page == "Products":
                 elif attr.strip().lower() in [x.lower() for x in current]:
                     st.warning("That attribute already exists." if lang == "en" else "Sifa hiyo tayari ipo.")
                 else:
-                    st.session_state.custom_attributes[str(biz["business_id"])] = current + [attr.strip()]
+                    operations.register_business_fields(
+                        biz["business_id"], [attr.strip()], owner_email
+                    )
                     st.success(f"'{attr.strip()}' will now appear when adding products." if lang == "en" else f"'{attr.strip()}' itaonekana sasa ukiongeza bidhaa.")
                     st.rerun()
 
@@ -1572,6 +1916,3 @@ elif page == "Reports":
         st.markdown("### Expenses by category" if lang == "en" else "### Matumizi kwa makundi")
         expdf = pd.DataFrame(expenses_by_category).set_index("category")[["amount"]]
         st.bar_chart(expdf)
-
-st.divider()
-st.caption(t("footer_caption", lang))

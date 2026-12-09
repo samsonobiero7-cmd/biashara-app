@@ -3,3 +3,10 @@ enableStaticServing = true
 
 [client]
 toolbarMode = "minimal"
+
+[theme]
+base = "dark"
+primaryColor = "#16764a"
+backgroundColor = "#111813"
+secondaryBackgroundColor = "#1c2b21"
+textColor = "#eef5ef"

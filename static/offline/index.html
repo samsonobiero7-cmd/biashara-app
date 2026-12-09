@@ -2,13 +2,26 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#ffffff">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#111813">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Biashara Sales">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="description" content="Record business sales offline and sync them later.">
-    <link rel="manifest" href="./manifest.json">
+    <link rel="manifest" href="./manifest.json?v=14">
+    <script>
+      (() => {
+        try {
+          const mode = localStorage.getItem("biashara-offline-theme-mode-v2");
+          document.documentElement.dataset.theme = mode === "light" ? "light" : "dark";
+        } catch (_) {
+          document.documentElement.dataset.theme = "dark";
+        }
+      })();
+    </script>
     <link rel="icon" href="../icon-192.png">
     <link rel="apple-touch-icon" href="../apple-touch-icon.png">
-    <link rel="stylesheet" href="./styles.css">
+    <link rel="stylesheet" href="./styles.css?v=14">
     <title>Offline sales | Biashara</title>
   </head>
   <body>
@@ -19,6 +32,7 @@
         <p>Offline sales</p>
       </div>
       <div class="topbar-actions">
+        <a id="back-button" class="back-button" href="../../../">← Back to Biashara</a>
         <button id="theme-toggle" class="theme-toggle" type="button" aria-pressed="false">
           Dark mode
         </button>
@@ -27,13 +41,15 @@
     </header>
 
     <main>
-      <section id="setup-message" class="card">
+      <section id="loading-message" class="card loading-message" aria-live="polite">Preparing offline checkout…</section>
+      <section id="setup-message" class="card" hidden>
         <h2>Set up offline sales once</h2>
         <p>
           While online, sign in and open Biashara Manager's Sales page once on this browser
           to save your product list. After that, record offline sales here without returning
           to Manager between sales. When you're back online, open the Sales page to sync them.
         </p>
+        <p id="setup-error" class="message" aria-live="polite"></p>
         <a class="button" href="../../../">Open Biashara Manager</a>
       </section>
 
@@ -109,6 +125,6 @@
         </div>
       </section>
     </main>
-    <script src="./app.js" defer></script>
+    <script src="./app.js?v=14" defer></script>
   </body>
 </html>

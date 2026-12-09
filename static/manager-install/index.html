@@ -8,9 +8,9 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="Biashara">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <link rel="manifest" href="./manifest.json">
-    <link rel="icon" type="image/png" href="../icon-192.png?v=3">
-    <link rel="apple-touch-icon" sizes="180x180" href="../apple-touch-icon.png?v=3">
+    <link rel="manifest" href="./manifest.json?v=6">
+    <link rel="icon" type="image/png" href="../icon-192.png?v=6">
+    <link rel="apple-touch-icon" sizes="180x180" href="../apple-touch-icon.png?v=6">
     <title>Biashara Manager</title>
     <style>
       :root {
@@ -106,7 +106,7 @@
   </head>
   <body>
     <main>
-      <img src="../apple-touch-icon.png?v=3" alt="">
+      <img src="../apple-touch-icon.png?v=6" alt="">
       <h1>Biashara</h1>
       <p id="launch-message">
         On iPhone, tap Share, then Add to Home Screen to install Biashara.
@@ -127,9 +127,10 @@
           "Opening your business manager…";
         document.getElementById("launch-help").hidden = true;
         document.getElementById("progress").hidden = false;
-        window.setTimeout(() => {
-          window.location.replace(new URL("../../../", window.location.href).href);
-        }, 350);
+        window.location.replace(new URL(
+          "../../../?embed=true&embed_options=dark_theme&embed_options=hide_loading_screen",
+          window.location.href
+        ).href);
       }
     </script>
   </body>

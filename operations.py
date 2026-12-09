@@ -69,6 +69,123 @@ def register_business_fields(business_id, field_names, owner_email):
         conn.close()
 
 
+def get_business_fields(business_id, owner_email):
+    owner_email = _normalized_email(owner_email)
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            _assert_business_owner(cursor, business_id, owner_email)
+            cursor.execute(
+                """
+                SELECT field_name
+                FROM business_fields
+                WHERE business_id = %s
+                ORDER BY field_id
+                """,
+                (business_id,),
+            )
+            return [row["field_name"] for row in cursor.fetchall()]
+    finally:
+        conn.close()
+
+
+def delete_product(business_id, product_id, owner_email):
+    """Delete a product only when it has no recorded sales or restocks."""
+    owner_email = _normalized_email(owner_email)
+    conn = get_db_connection()
+    try:
+        with conn.transaction():
+            with conn.cursor() as cursor:
+                _assert_business_owner(cursor, business_id, owner_email)
+                cursor.execute(
+                    """
+                    SELECT product_id
+                    FROM products
+                    WHERE product_id = %s AND business_id = %s
+                    """,
+                    (product_id, business_id),
+                )
+                if cursor.fetchone() is None:
+                    raise ValueError("Product not found in this business.")
+
+                cursor.execute(
+                    """
+                    SELECT EXISTS (
+                        SELECT 1 FROM sale_items WHERE product_id = %s
+                        UNION ALL
+                        SELECT 1 FROM purchase_items WHERE product_id = %s
+                    ) AS has_history
+                    """,
+                    (product_id, product_id),
+                )
+                if cursor.fetchone()["has_history"]:
+                    raise ValueError(
+                        "This product has sales or restock history and cannot be deleted."
+                    )
+
+                cursor.execute(
+                    "DELETE FROM product_field_values WHERE product_id = %s",
+                    (product_id,),
+                )
+                cursor.execute(
+                    "DELETE FROM products WHERE product_id = %s AND business_id = %s",
+                    (product_id, business_id),
+                )
+        return True
+    finally:
+        conn.close()
+
+
+def delete_business(business_id, owner_email):
+    """Permanently remove an owned business and all of its linked records."""
+    owner_email = _normalized_email(owner_email)
+    conn = get_db_connection()
+    try:
+        with conn.transaction():
+            with conn.cursor() as cursor:
+                _assert_business_owner(cursor, business_id, owner_email)
+
+                cursor.execute(
+                    """
+                    DELETE FROM sale_items
+                    WHERE sale_id IN (
+                        SELECT sale_id FROM sales WHERE business_id = %s
+                    )
+                    """,
+                    (business_id,),
+                )
+                cursor.execute(
+                    """
+                    DELETE FROM purchase_items
+                    WHERE purchase_id IN (
+                        SELECT purchase_id FROM purchases WHERE business_id = %s
+                    )
+                    """,
+                    (business_id,),
+                )
+                cursor.execute(
+                    """
+                    DELETE FROM product_field_values
+                    WHERE product_id IN (
+                        SELECT product_id FROM products WHERE business_id = %s
+                    )
+                    """,
+                    (business_id,),
+                )
+                for table in ("sales", "expenses", "purchases", "business_fields", "products"):
+                    cursor.execute(
+                        f"DELETE FROM {table} WHERE business_id = %s",
+                        (business_id,),
+                    )
+                cursor.execute(
+                    "DELETE FROM businesses WHERE business_id = %s AND owner_email = %s",
+                    (business_id, owner_email),
+                )
+        return True
+    finally:
+        conn.close()
+
+
 def add_product_with_custom_fields(
     business_id,
     product_name,

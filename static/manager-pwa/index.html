@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#f5f7f4">
+    <meta name="description" content="Manage your small business with Biashara.">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+    <link rel="icon" href="/assets/icon-192.png">
+    <link rel="stylesheet" href="/app.css">
+    <title>Biashara</title>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="/" aria-label="Biashara home">
+          <img src="/assets/logo.png" alt="">
+          <span>Biashara</span>
+        </a>
+        <nav class="navigation" aria-label="Main navigation">
+          <button class="nav-item active" data-view="overview"><span>⌂</span>Overview</button>
+          <button class="nav-item" data-view="sales"><span>＋</span>Sales</button>
+          <button class="nav-item" data-view="products"><span>▦</span>Products</button>
+          <button class="nav-item" data-view="businesses"><span>◇</span>Businesses</button>
+        </nav>
+        <div class="sidebar-footer">
+          <span class="connection-dot"></span>
+          <span id="connection-label">Checking connection…</span>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <div class="page-heading">
+            <p class="eyebrow">YOUR BUSINESS, AT A GLANCE</p>
+            <h1 id="page-title">Overview</h1>
+          </div>
+          <div class="topbar-actions">
+            <label class="business-picker">
+              <span class="sr-only">Active business</span>
+              <select id="business-select" aria-label="Active business"></select>
+            </label>
+            <button id="install-button" class="button button-quiet" hidden>Install</button>
+            <button id="sign-in-button" class="button button-quiet">Sign in</button>
+            <button id="sign-out-button" class="button button-quiet" hidden>Sign out</button>
+          </div>
+        </header>
+
+        <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+        <div id="signin-panel" class="signin-panel" hidden>
+          <div>
+            <strong>Sign in to sync your business</strong>
+            <p>Cached products and sales remain available on this device while offline.</p>
+          </div>
+          <a class="button button-primary" href="/api/auth/login">Continue with Google</a>
+        </div>
+
+        <section class="view active" id="view-overview" data-title="Overview">
+          <div class="welcome-row">
+            <div>
+              <h2 id="business-greeting">Welcome to Biashara</h2>
+              <p class="muted">A clear view of today's activity and stock.</p>
+            </div>
+            <span id="today-label" class="date-pill"></span>
+          </div>
+          <div class="metric-grid">
+            <article class="metric-card">
+              <span>Today's sales</span>
+              <strong id="metric-sales">KSh 0.00</strong>
+              <small>Recorded revenue</small>
+            </article>
+            <article class="metric-card">
+              <span>Today's expenses</span>
+              <strong id="metric-expenses">KSh 0.00</strong>
+              <small>Business spending</small>
+            </article>
+            <article class="metric-card">
+              <span>Products</span>
+              <strong id="metric-products">0</strong>
+              <small>Items in your catalog</small>
+            </article>
+            <article class="metric-card metric-card-alert">
+              <span>Low stock</span>
+              <strong id="metric-low-stock">0</strong>
+              <small>At or below reorder level</small>
+            </article>
+          </div>
+          <div class="content-grid">
+            <article class="panel">
+              <div class="panel-heading">
+                <div><p class="eyebrow">LATEST ACTIVITY</p><h2>Recent sales</h2></div>
+                <button class="text-button" data-go="sales">View sales</button>
+              </div>
+              <div id="recent-sales" class="list-stack"></div>
+            </article>
+            <article class="panel">
+              <div class="panel-heading">
+                <div><p class="eyebrow">INVENTORY</p><h2>Stock to check</h2></div>
+                <button class="text-button" data-go="products">View products</button>
+              </div>
+              <div id="low-stock-list" class="list-stack"></div>
+            </article>
+          </div>
+        </section>
+
+        <section class="view" id="view-sales" data-title="Sales">
+          <div class="section-intro">
+            <div><p class="eyebrow">CHECKOUT</p><h2>Record a sale</h2></div>
+            <span class="offline-pill"><span class="connection-dot"></span>Offline sales save on this device</span>
+          </div>
+          <div class="content-grid sales-grid">
+            <article class="panel">
+              <form id="sale-form">
+                <label class="field">
+                  <span>Product</span>
+                  <input id="sale-product" list="product-options" autocomplete="off" placeholder="Search your products" required>
+                  <datalist id="product-options"></datalist>
+                </label>
+                <div id="selected-product-note" class="field-hint">Choose a saved product to see its stock and price.</div>
+                <div class="form-row">
+                  <label class="field"><span>Quantity</span><input id="sale-quantity" type="number" min="0.01" step="any" value="1" required></label>
+                  <label class="field"><span>Unit price (KSh)</span><input id="sale-price" type="number" min="0" step="0.01" required></label>
+                </div>
+                <button class="button button-quiet full-width" type="button" id="add-to-cart">Add another item</button>
+                <div class="cart-block">
+                  <div class="panel-heading"><h3>Items in this sale</h3><span id="cart-total" class="cart-total">KSh 0.00</span></div>
+                  <div id="cart-items" class="list-stack empty-state">No items added yet.</div>
+                </div>
+                <div class="form-row">
+                  <label class="field"><span>Payment method</span>
+                    <select id="payment-method">
+                      <option>Cash</option><option>M-Pesa</option><option>Visa / Card</option><option>Bank Transfer</option>
+                    </select>
+                  </label>
+                  <label class="field"><span>Payment reference</span><input id="payment-reference" maxlength="100" placeholder="Required for non-cash"></label>
+                </div>
+                <button class="button button-primary full-width" id="save-sale" type="submit" disabled>Save sale</button>
+                <p id="sale-help" class="field-hint">When offline, the sale is kept on this device and synced after you sign in online.</p>
+              </form>
+            </article>
+            <article class="panel">
+              <div class="panel-heading"><div><p class="eyebrow">HISTORY</p><h2>Recent sales</h2></div></div>
+              <div id="sales-history" class="list-stack"></div>
+              <div class="queue-panel">
+                <div class="panel-heading"><div><p class="eyebrow">OFFLINE QUEUE</p><h3>Waiting to sync</h3></div><button id="sync-button" class="text-button">Sync now</button></div>
+                <div id="pending-sales" class="list-stack"></div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section class="view" id="view-products" data-title="Products">
+          <div class="section-intro"><div><p class="eyebrow">INVENTORY</p><h2>Products and stock</h2></div></div>
+          <div class="content-grid products-grid">
+            <article class="panel">
+              <div class="panel-heading"><div><p class="eyebrow">CATALOG</p><h2>Your products</h2></div></div>
+              <div id="products-list" class="table-wrap"></div>
+            </article>
+            <article class="panel">
+              <div class="panel-heading"><div><p class="eyebrow">ADD ITEM</p><h2>New product</h2></div></div>
+              <form id="product-form">
+                <label class="field"><span>Product name</span><input id="product-name" maxlength="200" required></label>
+                <div class="form-row">
+                  <label class="field"><span>Buying price (KSh)</span><input id="buying-price" type="number" min="0" step="0.01" value="0" required></label>
+                  <label class="field"><span>Selling price (KSh)</span><input id="selling-price" type="number" min="0" step="0.01" value="0" required></label>
+                </div>
+                <div class="form-row">
+                  <label class="field"><span>Opening stock</span><input id="opening-stock" type="number" min="0" step="any" value="0" required></label>
+                  <label class="field"><span>Alert below</span><input id="reorder-level" type="number" min="0" step="any" value="5" required></label>
+                </div>
+                <button class="button button-primary full-width" type="submit">Save product</button>
+                <p class="field-hint">New products need an internet connection. Once saved, this device can use the catalog for offline checkout.</p>
+              </form>
+            </article>
+          </div>
+        </section>
+
+        <section class="view" id="view-businesses" data-title="Businesses">
+          <div class="section-intro"><div><p class="eyebrow">WORKSPACES</p><h2>Your businesses</h2></div></div>
+          <div class="content-grid businesses-grid">
+            <article class="panel"><div class="panel-heading"><div><p class="eyebrow">YOUR LIST</p><h2>Businesses</h2></div></div><div id="businesses-list" class="list-stack"></div></article>
+            <article class="panel">
+              <div class="panel-heading"><div><p class="eyebrow">GET STARTED</p><h2>Add a business</h2></div></div>
+              <form id="business-form">
+                <label class="field"><span>Business name</span><input id="business-name" maxlength="160" placeholder="e.g. Mama Njeri's Shop" required></label>
+                <label class="field"><span>Business type</span>
+                  <select id="business-type">
+                    <option>Grocery</option><option>Hardware</option><option>Electrical</option><option>Cereal</option><option>Retail shop</option><option>Other</option>
+                  </select>
+                </label>
+                <button class="button button-primary full-width" type="submit">Add business</button>
+              </form>
+            </article>
+          </div>
+        </section>
+
+        <div id="empty-business-state" class="empty-business" hidden>
+          <div class="empty-icon">◇</div><h2>Start with your business</h2>
+          <p>Add a business, then enter products and record sales.</p>
+          <button class="button button-primary" data-go="businesses">Add a business</button>
+        </div>
+
+        <footer class="app-footer"><span>Biashara · Keep your business moving</span><span id="account-label"></span></footer>
+      </main>
+    </div>
+    <script defer src="/app.js"></script>
+  </body>
+</html>

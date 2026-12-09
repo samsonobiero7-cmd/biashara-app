@@ -1,6 +1,6 @@
 const DATABASE_NAME = "biashara-offline";
 const DATABASE_VERSION = 2;
-const THEME_STORAGE_KEY = "biashara-offline-theme-mode";
+const THEME_STORAGE_KEY = "biashara-offline-theme-mode-v2";
 const catalogStoreName = "catalogs";
 const saleStoreName = "sales";
 const productStoreName = "products";
@@ -128,7 +128,7 @@ function applyTheme(mode) {
 
 function initializeTheme() {
   const storedMode = localStorage.getItem(THEME_STORAGE_KEY);
-  const mode = storedMode === "dark" ? "dark" : "light";
+  const mode = storedMode === "light" ? "light" : "dark";
   if (storedMode !== mode) {
     localStorage.setItem(THEME_STORAGE_KEY, mode);
   }
@@ -268,11 +268,13 @@ function renderCart() {
   document.getElementById("save-sale").disabled = cart.length === 0;
 }
 
-async function renderPendingCount() {
-  const [sales, products] = await Promise.all([
-    getAll(saleStoreName),
-    getAll(productStoreName),
-  ]);
+async function renderPendingCount(sales = null, products = null) {
+  if (sales === null || products === null) {
+    [sales, products] = await Promise.all([
+      getAll(saleStoreName),
+      getAll(productStoreName),
+    ]);
+  }
   const pending = sales.filter(
     (sale) =>
       sale.owner_email === activeCatalog.owner_email &&
@@ -345,17 +347,40 @@ async function selectCatalog(key) {
 }
 
 async function loadCatalogs() {
-  const catalogs = await getAll(catalogStoreName);
+  const database = await openDatabase();
+  let catalogs;
+  let sales;
+  let products;
+  try {
+    const transaction = database.transaction(
+      [catalogStoreName, saleStoreName, productStoreName],
+      "readonly",
+    );
+    [catalogs, sales, products] = await Promise.all([
+      requestResult(transaction.objectStore(catalogStoreName).getAll()),
+      requestResult(transaction.objectStore(saleStoreName).getAll()),
+      requestResult(transaction.objectStore(productStoreName).getAll()),
+    ]);
+  } finally {
+    database.close();
+  }
+
   const businessSelect = document.getElementById("business-select");
+  const loading = document.getElementById("loading-message");
   businessSelect.replaceChildren();
+
+  const activeOwner = localStorage.getItem("biashara-offline-active-owner-v1");
+  catalogs = activeOwner
+    ? catalogs.filter((catalog) => catalog.owner_email === activeOwner)
+    : [];
 
   if (catalogs.length === 0) {
     document.getElementById("setup-message").hidden = false;
+    loading.hidden = true;
     return;
   }
 
   document.getElementById("setup-message").hidden = true;
-  document.getElementById("checkout").hidden = false;
   catalogs.sort((a, b) => a.business_name.localeCompare(b.business_name));
   catalogs.forEach((catalog) => {
     const option = document.createElement("option");
@@ -367,7 +392,13 @@ async function loadCatalogs() {
   const savedKey = localStorage.getItem("biashara-offline-catalog");
   const selected = catalogs.find((catalog) => catalog.key === savedKey) || catalogs[0];
   businessSelect.value = selected.key;
-  await selectCatalog(selected.key);
+  activeCatalog = selected;
+  localStorage.setItem("biashara-offline-catalog", selected.key);
+  renderProducts();
+  renderCart();
+  await renderPendingCount(sales, products);
+  document.getElementById("checkout").hidden = false;
+  loading.hidden = true;
 }
 
 async function addItemToCart() {
@@ -465,6 +496,26 @@ async function start() {
   setConnectionStatus();
   window.addEventListener("online", setConnectionStatus);
   window.addEventListener("offline", setConnectionStatus);
+  window.addEventListener("storage", (event) => {
+    if (event.key !== "biashara-offline-active-owner-v1") return;
+    cart = [];
+    activeCatalog = null;
+    document.getElementById("checkout").hidden = true;
+    document.getElementById("setup-message").hidden = true;
+    document.getElementById("loading-message").hidden = false;
+    loadCatalogs().catch((error) => {
+      document.getElementById("setup-message").hidden = false;
+      document.getElementById("loading-message").hidden = true;
+      document.getElementById("setup-error").textContent = error.message;
+    });
+  });
+
+  document.getElementById("back-button").addEventListener("click", (event) => {
+    if (history.length > 1 && document.referrer.startsWith(window.location.origin)) {
+      event.preventDefault();
+      history.back();
+    }
+  });
 
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./sw.js").catch((error) => {
@@ -494,7 +545,8 @@ async function start() {
     await loadCatalogs();
   } catch (error) {
     document.getElementById("setup-message").hidden = false;
-    document.getElementById("sale-message").textContent = error.message;
+    document.getElementById("loading-message").hidden = true;
+    document.getElementById("setup-error").textContent = error.message;
   }
 }
 

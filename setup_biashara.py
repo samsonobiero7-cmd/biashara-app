@@ -1,10 +1,32 @@
+import hashlib
+from pathlib import Path
+
 from database import get_db_connection
 
 
-def create_biashara_database():
+def create_biashara_database(schema_fingerprint=None):
+    if schema_fingerprint is None:
+        schema_fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
     conn = get_db_connection()
     try:
         with conn.cursor() as cursor:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS biashara_schema_versions (
+                    component TEXT PRIMARY KEY,
+                    fingerprint TEXT NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            cursor.execute(
+                "SELECT fingerprint FROM biashara_schema_versions WHERE component = %s",
+                ("core",),
+            )
+            current_version = cursor.fetchone()
+            if current_version and current_version["fingerprint"] == schema_fingerprint:
+                conn.commit()
+                return
+
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS businesses (
                     business_id BIGSERIAL PRIMARY KEY,
@@ -169,6 +191,16 @@ def create_biashara_database():
                 LEFT JOIN sales s ON s.business_id = b.business_id
                 GROUP BY b.business_id, b.owner_email, b.business_name
             """)
+            cursor.execute(
+                """
+                INSERT INTO biashara_schema_versions (component, fingerprint, updated_at)
+                VALUES (%s, %s, CURRENT_TIMESTAMP)
+                ON CONFLICT (component) DO UPDATE
+                SET fingerprint = EXCLUDED.fingerprint,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                ("core", schema_fingerprint),
+            )
         conn.commit()
     except Exception:
         conn.rollback()
