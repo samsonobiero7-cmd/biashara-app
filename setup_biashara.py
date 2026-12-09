@@ -1,12 +1,37 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
 import hashlib
 from pathlib import Path
 
 from database import get_db_connection
 
 
+def run_migrations():
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            # Load the migration file
+            migration_sql = (Path(__file__).parent / "migrations" / "001_admin_schema.sql").read_text()
+            cur.execute(migration_sql)
+                conn.commit()
+
+
 def create_biashara_database(schema_fingerprint=None):
     if schema_fingerprint is None:
         schema_fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+    # Run administrative migrations
+    run_migrations()
 
     conn = get_db_connection()
     try:
@@ -21,10 +46,10 @@ def create_biashara_database(schema_fingerprint=None):
             cursor.execute(
                 "SELECT fingerprint FROM biashara_schema_versions WHERE component = %s",
                 ("core",),
-            )
+                )
             current_version = cursor.fetchone()
             if current_version and current_version["fingerprint"] == schema_fingerprint:
-                conn.commit()
+
                 return
 
             cursor.execute("""
@@ -207,3 +232,5 @@ def create_biashara_database(schema_fingerprint=None):
         raise
     finally:
         conn.close()
+
+
