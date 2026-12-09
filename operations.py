@@ -25,6 +25,30 @@ def _assert_business_owner(cursor, business_id, owner_email):
     if cursor.fetchone() is None:
         raise PermissionError("Business not found or access denied.")
 
+# New Admin Security Helper
+def get_admin_role(email):
+    email = _normalized_email(email)
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT role FROM administrators WHERE owner_email = %s AND status = 'active'",
+                (email,),
+            )
+            row = cur.fetchone()
+            return row["role"] if row else None
+
+def log_admin_action(email, action, entity_type, entity_id, details=None):
+    with get_db_connection() as conn:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO admin_activity_logs
+                    (admin_email, action_type, affected_entity_type, affected_entity_id, details)
+                    VALUES (%s, %s, %s, %s, %s)
+                    """,
+                    (email, action, entity_type, entity_id, json.dumps(details)),
+                )
 
 def register_business(business_name, business_type, owner_email, lang="en"):
     owner_email = _normalized_email(owner_email)
@@ -56,15 +80,15 @@ def register_business_fields(business_id, field_names, owner_email):
                 for name in field_names:
                     field_name = name.strip()
                     if field_name:
-                        cursor.execute(
-                            """
-                            INSERT INTO business_fields (business_id, field_name)
-                            VALUES (%s, %s)
-                            ON CONFLICT (business_id, field_name)
+                cursor.execute(
+                    """
+                        INSERT INTO business_fields (business_id, field_name)
+                        VALUES (%s, %s)
+                        ON CONFLICT (business_id, field_name)
                             DO NOTHING
-                            """,
-                            (business_id, field_name),
-                        )
+                        """,
+                        (business_id, field_name),
+                    )
     finally:
         conn.close()
 
@@ -73,17 +97,17 @@ def get_business_fields(business_id, owner_email):
     owner_email = _normalized_email(owner_email)
     conn = get_db_connection()
     try:
-        with conn.cursor() as cursor:
-            _assert_business_owner(cursor, business_id, owner_email)
-            cursor.execute(
-                """
+            with conn.cursor() as cursor:
+                _assert_business_owner(cursor, business_id, owner_email)
+                cursor.execute(
+                    """
                 SELECT field_name
                 FROM business_fields
                 WHERE business_id = %s
                 ORDER BY field_id
                 """,
                 (business_id,),
-            )
+                        )
             return [row["field_name"] for row in cursor.fetchall()]
     finally:
         conn.close()
@@ -97,15 +121,15 @@ def delete_product(business_id, product_id, owner_email):
         with conn.transaction():
             with conn.cursor() as cursor:
                 _assert_business_owner(cursor, business_id, owner_email)
-                cursor.execute(
-                    """
+                    cursor.execute(
+                        """
                     SELECT product_id
                     FROM products
                     WHERE product_id = %s AND business_id = %s
-                    """,
+                        """,
                     (product_id, business_id),
-                )
-                if cursor.fetchone() is None:
+                    )
+                    if cursor.fetchone() is None:
                     raise ValueError("Product not found in this business.")
 
                 cursor.execute(
@@ -117,17 +141,16 @@ def delete_product(business_id, product_id, owner_email):
                     ) AS has_history
                     """,
                     (product_id, product_id),
-                )
+                        )
                 if cursor.fetchone()["has_history"]:
                     raise ValueError(
                         "This product has sales or restock history and cannot be deleted."
                     )
-
                 cursor.execute(
                     "DELETE FROM product_field_values WHERE product_id = %s",
                     (product_id,),
-                )
-                cursor.execute(
+                    )
+                    cursor.execute(
                     "DELETE FROM products WHERE product_id = %s AND business_id = %s",
                     (product_id, business_id),
                 )
@@ -150,7 +173,7 @@ def delete_business(business_id, owner_email):
                     DELETE FROM sale_items
                     WHERE sale_id IN (
                         SELECT sale_id FROM sales WHERE business_id = %s
-                    )
+        )
                     """,
                     (business_id,),
                 )
@@ -712,3 +735,4 @@ def get_owner_backup(owner_email):
         )
     finally:
         conn.close()
+

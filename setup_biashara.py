@@ -1,16 +1,3 @@
-
-
-
-
-
-
-
-
-
-
-
-
-
 import hashlib
 from pathlib import Path
 
@@ -49,7 +36,6 @@ def create_biashara_database(schema_fingerprint=None):
                 )
             current_version = cursor.fetchone()
             if current_version and current_version["fingerprint"] == schema_fingerprint:
-
                 return
 
             cursor.execute("""
@@ -232,5 +218,4 @@ def create_biashara_database(schema_fingerprint=None):
         raise
     finally:
         conn.close()
-
 
