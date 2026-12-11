@@ -37,18 +37,117 @@ def get_admin_role(email):
             row = cur.fetchone()
             return row["role"] if row else None
 
+def _insert_admin_log(cursor, email, action, entity_type, entity_id, details=None):
+    cursor.execute(
+        """
+        INSERT INTO admin_activity_logs
+        (admin_email, action_type, affected_entity_type, affected_entity_id, details)
+        VALUES (%s, %s, %s, %s, %s)
+        """,
+        (
+            _normalized_email(email),
+            action,
+            entity_type,
+            str(entity_id) if entity_id is not None else None,
+            json.dumps(details, default=str) if details is not None else None,
+        ),
+    )
+
+
+def _require_admin(cursor, admin_email, allowed_roles=None):
+    email = _normalized_email(admin_email)
+    cursor.execute(
+        "SELECT role FROM administrators WHERE owner_email = %s AND status = 'active'",
+        (email,),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        raise PermissionError("Administrator privileges required.")
+    role = row["role"]
+    if allowed_roles is not None and role not in allowed_roles:
+        raise PermissionError(f"Role '{role}' is not permitted for this action.")
+    return role
+
+
 def log_admin_action(email, action, entity_type, entity_id, details=None):
     with get_db_connection() as conn:
         with conn.transaction():
             with conn.cursor() as cur:
-                cur.execute(
+                _insert_admin_log(cur, email, action, entity_type, entity_id, details)
+
+
+def record_user_login(email, display_name=None, source="streamlit"):
+    """Upsert a signed-in user's login record and return their account status."""
+    email = _normalized_email(email)
+    cleaned_name = (display_name or "").strip() or None
+    cleaned_source = (source or "streamlit").strip().lower()[:32]
+    conn = get_db_connection()
+    try:
+        with conn.transaction():
+            with conn.cursor() as cursor:
+                cursor.execute(
                     """
-                    INSERT INTO admin_activity_logs
-                    (admin_email, action_type, affected_entity_type, affected_entity_id, details)
-                    VALUES (%s, %s, %s, %s, %s)
+                    INSERT INTO user_accounts (
+                        owner_email, display_name, account_status,
+                        first_login_at, last_login_at, login_count, last_login_source
+                    )
+                    VALUES (%s, %s, 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1, %s)
+                    ON CONFLICT (owner_email) DO UPDATE
+                    SET display_name = COALESCE(
+                            NULLIF(EXCLUDED.display_name, ''),
+                            user_accounts.display_name
+                        ),
+                        last_login_at = CURRENT_TIMESTAMP,
+                        login_count = user_accounts.login_count + 1,
+                        last_login_source = EXCLUDED.last_login_source
+                    RETURNING owner_email, display_name, account_status,
+                              first_login_at, last_login_at, login_count, last_login_source
                     """,
-                    (email, action, entity_type, entity_id, json.dumps(details)),
+                    (email, cleaned_name, cleaned_source),
                 )
+                return dict(cursor.fetchone())
+    finally:
+        conn.close()
+
+
+def get_user_account_status(email):
+    """Return 'active' or 'suspended' for an owner email."""
+    email = _normalized_email(email)
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT account_status FROM user_accounts WHERE owner_email = %s",
+                (email,),
+            )
+            row = cursor.fetchone()
+            return row["account_status"] if row else "active"
+    finally:
+        conn.close()
+
+
+def get_business_subscription_status(business_id, owner_email):
+    """Return the plan_type and status for a business owned by owner_email."""
+    owner_email = _normalized_email(owner_email)
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            _assert_business_owner(cursor, business_id, owner_email)
+            cursor.execute(
+                """
+                SELECT plan_type, status, end_date
+                FROM subscriptions
+                WHERE business_id = %s
+                """,
+                (business_id,),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                return {"plan_type": "free", "status": "active", "end_date": None}
+            return dict(row)
+    finally:
+        conn.close()
+
 
 def register_business(business_name, business_type, owner_email, lang="en"):
     owner_email = _normalized_email(owner_email)
@@ -65,6 +164,14 @@ def register_business(business_name, business_type, owner_email, lang="en"):
                     (owner_email, business_name.strip(), business_type),
                 )
                 business_id = cursor.fetchone()["business_id"]
+                cursor.execute(
+                    """
+                    INSERT INTO subscriptions (business_id, plan_type, status)
+                    VALUES (%s, 'free', 'active')
+                    ON CONFLICT (business_id) DO NOTHING
+                    """,
+                    (business_id,),
+                )
         return business_id
     finally:
         conn.close()
@@ -80,7 +187,7 @@ def register_business_fields(business_id, field_names, owner_email):
                 for name in field_names:
                     field_name = name.strip()
                     if field_name:
-                cursor.execute(
+                     cursor.execute(
                     """
                         INSERT INTO business_fields (business_id, field_name)
                         VALUES (%s, %s)
@@ -121,7 +228,7 @@ def delete_product(business_id, product_id, owner_email):
         with conn.transaction():
             with conn.cursor() as cursor:
                 _assert_business_owner(cursor, business_id, owner_email)
-                    cursor.execute(
+                cursor.execute(
                         """
                     SELECT product_id
                     FROM products
@@ -129,7 +236,7 @@ def delete_product(business_id, product_id, owner_email):
                         """,
                     (product_id, business_id),
                     )
-                    if cursor.fetchone() is None:
+                if cursor.fetchone() is None:
                     raise ValueError("Product not found in this business.")
 
                 cursor.execute(
@@ -146,11 +253,12 @@ def delete_product(business_id, product_id, owner_email):
                     raise ValueError(
                         "This product has sales or restock history and cannot be deleted."
                     )
+
                 cursor.execute(
                     "DELETE FROM product_field_values WHERE product_id = %s",
                     (product_id,),
                     )
-                    cursor.execute(
+                cursor.execute(
                     "DELETE FROM products WHERE product_id = %s AND business_id = %s",
                     (product_id, business_id),
                 )
@@ -735,4 +843,352 @@ def get_owner_backup(owner_email):
         )
     finally:
         conn.close()
+
+
+# ============================================================
+# ADMIN DASHBOARD QUERIES & CONTROLS
+# ============================================================
+VALID_ADMIN_ROLES = ("super_admin", "platform_support", "platform_analyst")
+VALID_ADMIN_STATUSES = ("active", "suspended")
+VALID_ACCOUNT_STATUSES = ("active", "suspended")
+VALID_SUBSCRIPTION_PLANS = ("free", "starter", "standard", "business")
+VALID_SUBSCRIPTION_STATUSES = ("active", "expired", "suspended")
+
+
+def get_admin_platform_summary(admin_email):
+    """Return platform-wide summary metrics and 14-day sales activity for admins."""
+    admin_email = _normalized_email(admin_email)
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            _require_admin(cursor, admin_email)
+            cursor.execute(
+                """
+                WITH all_owners AS (
+                    SELECT owner_email FROM user_accounts
+                    UNION
+                    SELECT owner_email FROM businesses
+                )
+                SELECT
+                    (SELECT COUNT(*) FROM all_owners) AS total_users,
+                    (SELECT COUNT(*) FROM user_accounts
+                     WHERE last_login_at >= CURRENT_TIMESTAMP - INTERVAL '7 days')
+                        AS active_users_7d,
+                    (SELECT COUNT(*) FROM user_accounts
+                     WHERE account_status = 'suspended') AS suspended_users,
+                    (SELECT COUNT(*) FROM businesses) AS total_businesses,
+                    (SELECT COUNT(*) FROM subscriptions
+                     WHERE status = 'suspended') AS suspended_businesses,
+                    (SELECT COUNT(*) FROM sales) AS total_sales_count,
+                    (SELECT COALESCE(SUM(total_amount), 0) FROM sales)
+                        AS total_sales_revenue
+                """
+            )
+            totals = dict(cursor.fetchone())
+            cursor.execute(
+                """
+                SELECT
+                    sale_date::date AS sale_day,
+                    COUNT(*) AS transactions,
+                    COALESCE(SUM(total_amount), 0) AS revenue
+                FROM sales
+                WHERE sale_date >= CURRENT_DATE - INTERVAL '13 days'
+                GROUP BY sale_date::date
+                ORDER BY sale_day ASC
+                """
+            )
+            totals["daily_sales_14d"] = [dict(row) for row in cursor.fetchall()]
+            return totals
+    finally:
+        conn.close()
+
+
+def get_admin_users_overview(admin_email):
+    """Return all signed-in owners and business owners with login and status metadata."""
+    admin_email = _normalized_email(admin_email)
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            _require_admin(cursor, admin_email)
+            cursor.execute(
+                """
+                WITH all_owners AS (
+                    SELECT owner_email FROM user_accounts
+                    UNION
+                    SELECT owner_email FROM businesses
+                ),
+                owner_businesses AS (
+                    SELECT
+                        owner_email,
+                        COUNT(*) AS business_count,
+                        STRING_AGG(business_name, ', ' ORDER BY business_id)
+                            AS business_names
+                    FROM businesses
+                    GROUP BY owner_email
+                )
+                SELECT
+                    ao.owner_email,
+                    ua.display_name,
+                    COALESCE(ua.account_status, 'active') AS account_status,
+                    ua.first_login_at,
+                    ua.last_login_at,
+                    COALESCE(ua.login_count, 0) AS login_count,
+                    ua.last_login_source,
+                    COALESCE(ob.business_count, 0) AS business_count,
+                    COALESCE(ob.business_names, '') AS business_names,
+                    adm.role AS admin_role,
+                    adm.status AS admin_status
+                FROM all_owners ao
+                LEFT JOIN user_accounts ua ON ua.owner_email = ao.owner_email
+                LEFT JOIN owner_businesses ob ON ob.owner_email = ao.owner_email
+                LEFT JOIN administrators adm ON adm.owner_email = ao.owner_email
+                ORDER BY ua.last_login_at DESC NULLS LAST, ao.owner_email ASC
+                """
+            )
+            return [dict(row) for row in cursor.fetchall()]
+    finally:
+        conn.close()
+
+
+def get_admin_businesses_overview(admin_email):
+    """Return all businesses with owner login info, subscription, and activity totals."""
+    admin_email = _normalized_email(admin_email)
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            _require_admin(cursor, admin_email)
+            cursor.execute(
+                """
+                SELECT
+                    b.business_id,
+                    b.business_name,
+                    b.business_type,
+                    b.owner_email,
+                    b.created_at,
+                    ua.display_name AS owner_display_name,
+                    COALESCE(ua.account_status, 'active') AS owner_account_status,
+                    ua.last_login_at AS owner_last_login_at,
+                    COALESCE(ua.login_count, 0) AS owner_login_count,
+                    COALESCE(sub.plan_type, 'free') AS plan_type,
+                    COALESCE(sub.status, 'active') AS subscription_status,
+                    sub.end_date AS subscription_end_date,
+                    (SELECT COUNT(*) FROM products p
+                     WHERE p.business_id = b.business_id) AS products_count,
+                    (SELECT COUNT(*) FROM sales s
+                     WHERE s.business_id = b.business_id) AS sales_count,
+                    (SELECT COALESCE(SUM(s.total_amount), 0) FROM sales s
+                     WHERE s.business_id = b.business_id) AS total_revenue,
+                    (SELECT MAX(s.sale_date) FROM sales s
+                     WHERE s.business_id = b.business_id) AS last_sale_at
+                FROM businesses b
+                LEFT JOIN user_accounts ua ON ua.owner_email = b.owner_email
+                LEFT JOIN subscriptions sub ON sub.business_id = b.business_id
+                ORDER BY b.created_at DESC, b.business_id DESC
+                """
+            )
+            return [dict(row) for row in cursor.fetchall()]
+    finally:
+        conn.close()
+
+
+def get_admin_list(admin_email):
+    """Return all administrator accounts."""
+    admin_email = _normalized_email(admin_email)
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            _require_admin(cursor, admin_email)
+            cursor.execute(
+                """
+                SELECT admin_id, owner_email, role, status, created_at
+                FROM administrators
+                ORDER BY created_at ASC, admin_id ASC
+                """
+            )
+            return [dict(row) for row in cursor.fetchall()]
+    finally:
+        conn.close()
+
+
+def get_admin_activity_logs(admin_email, limit=100):
+    """Return recent administrative audit log entries."""
+    admin_email = _normalized_email(admin_email)
+    safe_limit = max(1, min(int(limit), 500))
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            _require_admin(cursor, admin_email)
+            cursor.execute(
+                """
+                SELECT log_id, admin_email, action_type, affected_entity_type,
+                       affected_entity_id, details, created_at
+                FROM admin_activity_logs
+                ORDER BY created_at DESC, log_id DESC
+                LIMIT %s
+                """,
+                (safe_limit,),
+            )
+            return [dict(row) for row in cursor.fetchall()]
+    finally:
+        conn.close()
+
+
+def admin_set_user_account_status(admin_email, target_email, account_status, reason=None):
+    """Suspend or reactivate an owner's account."""
+    admin_email = _normalized_email(admin_email)
+    target_email = _normalized_email(target_email)
+    if account_status not in VALID_ACCOUNT_STATUSES:
+        raise ValueError("Invalid account status.")
+    if target_email == admin_email:
+        raise ValueError("You cannot change your own account status.")
+
+    conn = get_db_connection()
+    try:
+        with conn.transaction():
+            with conn.cursor() as cursor:
+                caller_role = _require_admin(
+                    cursor, admin_email, allowed_roles=("super_admin", "platform_support")
+                )
+                cursor.execute(
+                    "SELECT role FROM administrators WHERE owner_email = %s AND status = 'active'",
+                    (target_email,),
+                )
+                target_admin = cursor.fetchone()
+                if (
+                    target_admin is not None
+                    and target_admin["role"] == "super_admin"
+                    and caller_role != "super_admin"
+                ):
+                    raise PermissionError(
+                        "Only a super admin can change another super admin's account status."
+                    )
+
+                cursor.execute(
+                    """
+                    INSERT INTO user_accounts (owner_email, account_status, login_count)
+                    VALUES (%s, %s, 0)
+                    ON CONFLICT (owner_email) DO UPDATE
+                    SET account_status = EXCLUDED.account_status
+                    """,
+                    (target_email, account_status),
+                )
+                _insert_admin_log(
+                    cursor,
+                    admin_email,
+                    "set_account_status",
+                    "user_account",
+                    target_email,
+                    {"account_status": account_status, "reason": (reason or "").strip() or None},
+                )
+    finally:
+        conn.close()
+
+
+def admin_update_business_subscription(
+    admin_email, business_id, plan_type, status, end_date=None, notes=None
+):
+    """Create or update a business's subscription plan and status."""
+    admin_email = _normalized_email(admin_email)
+    if plan_type not in VALID_SUBSCRIPTION_PLANS:
+        raise ValueError("Invalid subscription plan.")
+    if status not in VALID_SUBSCRIPTION_STATUSES:
+        raise ValueError("Invalid subscription status.")
+
+    conn = get_db_connection()
+    try:
+        with conn.transaction():
+            with conn.cursor() as cursor:
+                _require_admin(
+                    cursor, admin_email, allowed_roles=("super_admin", "platform_support")
+                )
+                cursor.execute(
+                    "SELECT business_name, owner_email FROM businesses WHERE business_id = %s",
+                    (business_id,),
+                )
+                biz_row = cursor.fetchone()
+                if biz_row is None:
+                    raise ValueError("Business not found.")
+
+                cursor.execute(
+                    """
+                    INSERT INTO subscriptions (
+                        business_id, plan_type, status, end_date, last_payment_date, updated_at
+                    )
+                    VALUES (
+                        %s,
+                        %s,
+                        %s,
+                        %s,
+                        CASE WHEN %s <> 'free' AND %s = 'active' THEN CURRENT_TIMESTAMP ELSE NULL END,
+                        CURRENT_TIMESTAMP
+                    )
+                    ON CONFLICT (business_id) DO UPDATE
+                    SET plan_type = EXCLUDED.plan_type,
+                        status = EXCLUDED.status,
+                        end_date = EXCLUDED.end_date,
+                        last_payment_date = CASE
+                            WHEN EXCLUDED.plan_type <> 'free' AND EXCLUDED.status = 'active'
+                            THEN CURRENT_TIMESTAMP
+                            ELSE subscriptions.last_payment_date
+                        END,
+                        updated_at = CURRENT_TIMESTAMP
+                    """,
+                    (business_id, plan_type, status, end_date, plan_type, status),
+                )
+                _insert_admin_log(
+                    cursor,
+                    admin_email,
+                    "update_subscription",
+                    "business",
+                    business_id,
+                    {
+                        "business_name": biz_row["business_name"],
+                        "owner_email": biz_row["owner_email"],
+                        "plan_type": plan_type,
+                        "status": status,
+                        "end_date": end_date.isoformat() if end_date else None,
+                        "notes": (notes or "").strip() or None,
+                    },
+                )
+    finally:
+        conn.close()
+
+
+def admin_upsert_administrator(admin_email, target_email, role, status="active"):
+    """Grant or update administrator privileges (super_admin only)."""
+    admin_email = _normalized_email(admin_email)
+    target_email = _normalized_email(target_email)
+    if role not in VALID_ADMIN_ROLES:
+        raise ValueError("Invalid administrator role.")
+    if status not in VALID_ADMIN_STATUSES:
+        raise ValueError("Invalid administrator status.")
+    if target_email == admin_email and (role != "super_admin" or status != "active"):
+        raise ValueError("You cannot demote or suspend your own super admin access.")
+
+    conn = get_db_connection()
+    try:
+        with conn.transaction():
+            with conn.cursor() as cursor:
+                _require_admin(cursor, admin_email, allowed_roles=("super_admin",))
+                cursor.execute(
+                    """
+                    INSERT INTO administrators (owner_email, role, status)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (owner_email) DO UPDATE
+                    SET role = EXCLUDED.role,
+                        status = EXCLUDED.status
+                    """,
+                    (target_email, role, status),
+                )
+                _insert_admin_log(
+                    cursor,
+                    admin_email,
+                    "upsert_administrator",
+                    "administrator",
+                    target_email,
+                    {"role": role, "status": status},
+                )
+    finally:
+        conn.close()
+
 

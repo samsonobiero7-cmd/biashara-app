@@ -5,20 +5,50 @@ from database import get_db_connection
 
 
 def run_migrations():
+    migrations_dir = Path(__file__).parent / "migrations"
+    migration_files = sorted(migrations_dir.glob("*.sql"))
+    if not migration_files:
+        return
+    migrations_fingerprint = hashlib.sha256(
+        b"".join(path.read_bytes() for path in migration_files)
+    ).hexdigest()
     with get_db_connection() as conn:
         with conn.cursor() as cur:
-            # Load the migration file
-            migration_sql = (Path(__file__).parent / "migrations" / "001_admin_schema.sql").read_text()
-            cur.execute(migration_sql)
-                conn.commit()
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS biashara_schema_versions (
+                    component TEXT PRIMARY KEY,
+                    fingerprint TEXT NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            cur.execute(
+                "SELECT fingerprint FROM biashara_schema_versions WHERE component = %s",
+                ("migrations",),
+            )
+            current_migrations = cur.fetchone()
+            if (
+                current_migrations
+                and current_migrations["fingerprint"] == migrations_fingerprint
+            ):
+                return
+            for migration_file in migration_files:
+                cur.execute(migration_file.read_text(encoding="utf-8"))
+            cur.execute(
+                """
+                INSERT INTO biashara_schema_versions (component, fingerprint, updated_at)
+                VALUES (%s, %s, CURRENT_TIMESTAMP)
+                ON CONFLICT (component) DO UPDATE
+                SET fingerprint = EXCLUDED.fingerprint,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                ("migrations", migrations_fingerprint),
+            )
+        conn.commit()
 
 
 def create_biashara_database(schema_fingerprint=None):
     if schema_fingerprint is None:
         schema_fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-
-    # Run administrative migrations
-    run_migrations()
 
     conn = get_db_connection()
     try:
@@ -36,6 +66,7 @@ def create_biashara_database(schema_fingerprint=None):
                 )
             current_version = cursor.fetchone()
             if current_version and current_version["fingerprint"] == schema_fingerprint:
+                run_migrations()
                 return
 
             cursor.execute("""
@@ -218,4 +249,6 @@ def create_biashara_database(schema_fingerprint=None):
         raise
     finally:
         conn.close()
+
+    run_migrations()
 

@@ -281,6 +281,7 @@ UI_STRINGS = {
         "nav_restocks": "📦  Supplier restocks",
         "nav_daily": "📅  Daily records",
         "nav_reports": "📊  Reports",
+        "nav_admin": "🛡️  Admin dashboard",
         "warn_no_biz": "Add your first business using **🏪 My businesses** in the sidebar.",
         "overview_title": "Hello 👋",
         "overview_sub": "Here's what's happening at {biz} today.",
@@ -372,6 +373,7 @@ UI_STRINGS = {
         "nav_restocks": "📦  Kuongeza stoo",
         "nav_daily": "📅  Rekodi za kila siku",
         "nav_reports": "📊  Ripoti",
+        "nav_admin": "🛡️  Dashibodi ya msimamizi",
         "warn_no_biz": "Ongeza biashara yako ya kwanza kupitia **🏪 Biashara zangu** pembeni.",
         "overview_title": "Habari 👋",
         "overview_sub": "Haya ndiyo yanayoendelea katika {biz} leo.",
@@ -526,14 +528,42 @@ def initialize_biashara_database(schema_fingerprint):
 
 
 # Re-run cached initialization whenever the database migration code changes.
+_migration_bytes = b"".join(
+    p.read_bytes()
+    for p in sorted((Path(__file__).parent / "migrations").glob("*.sql"))
+)
 schema_fingerprint = hashlib.sha256(
-    (Path(__file__).parent / "setup_biashara.py").read_bytes()
+    (Path(__file__).parent / "setup_biashara.py").read_bytes() + _migration_bytes
 ).hexdigest()
 
 try:
     initialize_biashara_database(schema_fingerprint)
 except RuntimeError as error:
     st.error(str(error))
+    st.stop()
+
+signed_in_name = str(st.user.get("name", "")).strip()
+if st.session_state.get("_biashara_logged_login_email") != owner_email:
+    operations.record_user_login(
+        owner_email, display_name=signed_in_name, source="streamlit"
+    )
+    st.session_state["_biashara_logged_login_email"] = owner_email
+
+admin_role = operations.get_admin_role(owner_email)
+account_status = operations.get_user_account_status(owner_email)
+if account_status == "suspended" and not admin_role:
+    ui_lang = st.session_state.get("lang", "en")
+    st.error(
+        "Your Biashara account is currently suspended. Please contact support."
+        if ui_lang == "en"
+        else "Akaunti yako ya Biashara imesitishwa kwa sasa. Tafadhali wasiliana na msaada.",
+        icon=":material/block:",
+    )
+    st.button(
+        "Sign out" if ui_lang == "en" else "Toka",
+        on_click=st.logout,
+        width="stretch",
+    )
     st.stop()
 
 def get_conn():
@@ -574,16 +604,56 @@ def get_all_businesses(owner_email):
         cur = conn.cursor()
         cur.execute(
             """
-            SELECT business_id, business_name, business_type
-            FROM businesses
-            WHERE owner_email = %s
-            ORDER BY business_id ASC
+            SELECT
+                b.business_id,
+                b.business_name,
+                b.business_type,
+                COALESCE(sub.plan_type, 'free') AS plan_type,
+                COALESCE(sub.status, 'active') AS subscription_status
+            FROM businesses b
+            LEFT JOIN subscriptions sub ON sub.business_id = b.business_id
+            WHERE b.owner_email = %s
+            ORDER BY b.business_id ASC
             """,
             (owner_email,),
         )
         return [dict(row) for row in cur.fetchall()]
     finally:
         conn.close()
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def load_admin_summary(caller_email):
+    return operations.get_admin_platform_summary(caller_email)
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def load_admin_users(caller_email):
+    return operations.get_admin_users_overview(caller_email)
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def load_admin_businesses(caller_email):
+    return operations.get_admin_businesses_overview(caller_email)
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def load_admin_team(caller_email):
+    return operations.get_admin_list(caller_email)
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def load_admin_logs(caller_email):
+    return operations.get_admin_activity_logs(caller_email, limit=150)
+
+
+def clear_admin_caches():
+    load_admin_summary.clear()
+    load_admin_users.clear()
+    load_admin_businesses.clear()
+    load_admin_team.clear()
+    load_admin_logs.clear()
+    get_all_businesses.clear()
 
 
 @st.cache_data(ttl=3, show_spinner=False)
@@ -1175,6 +1245,8 @@ with st.sidebar:
         t("nav_daily", lang): "Daily records",
         t("nav_reports", lang): "Reports",
     }
+    if admin_role:
+        pages[t("nav_admin", lang)] = "Admin"
     page_labels = {page_name: label for label, page_name in pages.items()}
 
     def set_navigation_page(page_name):
@@ -1253,13 +1325,18 @@ with st.sidebar:
         "./app/static/manager-install/index.html",
         width="stretch",
     )
-    signed_in_name = str(st.user.get("name", "")).strip()
     signed_in_email = owner_email
     st.caption(
         f"Signed in as **{signed_in_name or signed_in_email}**"
         if lang == "en"
         else f"Umeingia kama **{signed_in_name or signed_in_email}**"
     )
+    if admin_role:
+        st.badge(
+            f"Admin: {admin_role}",
+            color="green",
+            icon=":material/admin_panel_settings:",
+        )
     st.caption(
         "Switching opens Google’s account picker. Choose an account already on this phone or add another one."
         if lang == "en"
@@ -1273,9 +1350,27 @@ with st.sidebar:
         st.login()
     st.button("Sign out", on_click=st.logout, use_container_width=True)
 
-if not biz and page != "Businesses":
+if not biz and page not in ("Businesses", "Admin"):
     st.warning(t("warn_no_biz", lang))
     st.stop()
+
+if biz and page not in ("Businesses", "Admin"):
+    biz_sub_status = biz.get("subscription_status", "active")
+    if biz_sub_status == "suspended":
+        st.error(
+            f"Access to **{biz['business_name']}** is currently suspended. Contact Biashara support."
+            if lang == "en"
+            else f"Ufikiaji wa **{biz['business_name']}** umesitishwa kwa sasa. Wasiliana na msaada wa Biashara.",
+            icon=":material/block:",
+        )
+        st.stop()
+    elif biz_sub_status == "expired":
+        st.warning(
+            f"The subscription for **{biz['business_name']}** has expired. Renew your plan to keep full access."
+            if lang == "en"
+            else f"Usajili wa **{biz['business_name']}** umeisha muda wake. Huisha mpango wako.",
+            icon=":material/warning:",
+        )
 
 
 # ---------- Header Helper ----------
@@ -1916,3 +2011,485 @@ elif page == "Reports":
         st.markdown("### Expenses by category" if lang == "en" else "### Matumizi kwa makundi")
         expdf = pd.DataFrame(expenses_by_category).set_index("category")[["amount"]]
         st.bar_chart(expdf)
+
+# ============================================================
+# 9. ADMIN DASHBOARD
+# ============================================================
+elif page == "Admin":
+    if not admin_role:
+        st.error("Administrator access required.", icon=":material/lock:")
+        st.stop()
+
+    with st.container(horizontal=True, vertical_alignment="center"):
+        with st.container(gap=None):
+            st.title(
+                "Admin dashboard" if lang == "en" else "Dashibodi ya msimamizi",
+                anchor=False,
+            )
+            st.caption(
+                f"Platform control center · Signed in as {owner_email} ({admin_role})"
+                if lang == "en"
+                else f"Kituo cha udhibiti wa jukwaa · {owner_email} ({admin_role})"
+            )
+        with st.container(horizontal=True, horizontal_alignment="right", width="content"):
+            st.button(
+                "Refresh data" if lang == "en" else "Sasisha data",
+                key="admin_refresh_btn",
+                icon=":material/refresh:",
+                on_click=clear_admin_caches,
+            )
+
+    st.divider()
+
+    summary_data = load_admin_summary(owner_email)
+    with st.container(horizontal=True):
+        st.metric(
+            "Signed-in owners" if lang == "en" else "Wamiliki walioingia",
+            int(summary_data["total_users"] or 0),
+            border=True,
+        )
+        st.metric(
+            "Active (last 7 days)" if lang == "en" else "Hai (siku 7 zilizopita)",
+            int(summary_data["active_users_7d"] or 0),
+            border=True,
+        )
+        st.metric(
+            "Businesses" if lang == "en" else "Biashara zilizosajiliwa",
+            int(summary_data["total_businesses"] or 0),
+            border=True,
+        )
+        st.metric(
+            "Platform sales revenue" if lang == "en" else "Jumla ya mauzo yote",
+            money(summary_data["total_sales_revenue"]),
+            border=True,
+        )
+
+    suspended_users_count = int(summary_data.get("suspended_users") or 0)
+    suspended_biz_count = int(summary_data.get("suspended_businesses") or 0)
+    if suspended_users_count or suspended_biz_count:
+        st.info(
+            f"Currently suspended: {suspended_users_count} owner account(s), "
+            f"{suspended_biz_count} business subscription(s).",
+            icon=":material/info:",
+        )
+
+    admin_section = st.segmented_control(
+        "Admin section",
+        ["users", "businesses", "admins", "logs"],
+        default="users",
+        required=True,
+        format_func=lambda key: {
+            "users": ":material/group: Logged-in users",
+            "businesses": ":material/storefront: Businesses & plans",
+            "admins": ":material/shield_person: Admin team",
+            "logs": ":material/history: Activity log",
+        }[key],
+        key="admin_active_section",
+        label_visibility="collapsed",
+    )
+
+    if admin_section == "users":
+        users_rows = load_admin_users(owner_email)
+        with st.container(horizontal=True, vertical_alignment="bottom"):
+            user_search = st.text_input(
+                "Search owners by email, name, or business",
+                placeholder="e.g. gmail.com or shop name",
+                key="admin_user_search",
+            )
+            user_status_filter = st.segmented_control(
+                "Account status filter",
+                ["All", "active", "suspended"],
+                default="All",
+                required=True,
+                key="admin_user_status_filter",
+            )
+
+        filtered_users = users_rows
+        if user_search.strip():
+            needle = user_search.strip().lower()
+            filtered_users = [
+                u
+                for u in filtered_users
+                if needle in (u["owner_email"] or "").lower()
+                or needle in (u.get("display_name") or "").lower()
+                or needle in (u.get("business_names") or "").lower()
+            ]
+        if user_status_filter != "All":
+            filtered_users = [
+                u for u in filtered_users if u["account_status"] == user_status_filter
+            ]
+
+        if filtered_users:
+            users_df = pd.DataFrame(filtered_users)[
+                [
+                    "owner_email",
+                    "display_name",
+                    "account_status",
+                    "login_count",
+                    "last_login_at",
+                    "last_login_source",
+                    "business_count",
+                    "business_names",
+                    "first_login_at",
+                ]
+            ]
+            st.dataframe(
+                users_df,
+                hide_index=True,
+                alt="Signed-in and registered business owners with login timestamps and account status",
+                column_config={
+                    "owner_email": st.column_config.TextColumn("Owner email", pinned=True),
+                    "display_name": st.column_config.TextColumn("Name"),
+                    "account_status": st.column_config.TextColumn("Account status"),
+                    "login_count": st.column_config.NumberColumn("Logins", format="%d"),
+                    "last_login_at": st.column_config.DatetimeColumn(
+                        "Last login", format="distance"
+                    ),
+                    "last_login_source": st.column_config.TextColumn("Source"),
+                    "business_count": st.column_config.NumberColumn("Businesses", format="%d"),
+                    "business_names": st.column_config.TextColumn("Business names"),
+                    "first_login_at": st.column_config.DatetimeColumn(
+                        "First login", format="MMM D, YYYY"
+                    ),
+                },
+            )
+        else:
+            st.info("No matching owner accounts found.")
+
+        if admin_role in ("super_admin", "platform_support") and users_rows:
+            with st.container(border=True):
+                st.subheader("Control owner access")
+                controllable_emails = [
+                    u["owner_email"]
+                    for u in users_rows
+                    if u["owner_email"] != owner_email
+                ]
+                if not controllable_emails:
+                    st.caption("No other owner accounts are registered yet.")
+                else:
+                    user_by_email = {u["owner_email"]: u for u in users_rows}
+                    selected_owner = st.selectbox(
+                        "Owner account",
+                        controllable_emails,
+                        key="admin_target_owner",
+                    )
+                    current_status = user_by_email[selected_owner]["account_status"]
+                    st.caption(
+                        f"Current status: **{current_status}** · "
+                        f"Logins: **{user_by_email[selected_owner]['login_count']}** · "
+                        f"Businesses: **{user_by_email[selected_owner]['business_count']}**"
+                    )
+                    c1, c2 = st.columns([1, 2], vertical_alignment="bottom")
+                    with c1:
+                        new_account_status = st.segmented_control(
+                            "New account status",
+                            list(operations.VALID_ACCOUNT_STATUSES),
+                            default=current_status,
+                            required=True,
+                            key=f"admin_new_account_status_{selected_owner}",
+                        )
+                    with c2:
+                        status_reason = st.text_input(
+                            "Reason (logged to audit trail)",
+                            placeholder="Optional reason for suspending or reactivating",
+                            key="admin_account_status_reason",
+                        )
+                    if st.button(
+                        "Update owner access",
+                        key="admin_update_owner_access_btn",
+                        type="primary",
+                        icon=":material/manage_accounts:",
+                    ):
+                        try:
+                            operations.admin_set_user_account_status(
+                                owner_email,
+                                selected_owner,
+                                new_account_status,
+                                reason=status_reason,
+                            )
+                        except (ValueError, PermissionError) as exc:
+                            st.error(str(exc))
+                        else:
+                            clear_admin_caches()
+                            st.success(
+                                f"Updated {selected_owner} to {new_account_status}."
+                            )
+                            st.rerun()
+        elif admin_role == "platform_analyst":
+            st.caption("Read-only view (`platform_analyst` role).")
+
+    elif admin_section == "businesses":
+        daily_14d = summary_data.get("daily_sales_14d") or []
+        if daily_14d:
+            with st.container(border=True):
+                st.markdown("**Platform sales (last 14 days)**")
+                daily_df = pd.DataFrame(daily_14d)
+                daily_df["sale_day"] = pd.to_datetime(daily_df["sale_day"]).dt.strftime(
+                    "%Y-%m-%d"
+                )
+                st.echarts_chart(
+                    {
+                        "tooltip": {"trigger": "axis", "valueFormatter": "localized"},
+                        "dataset": {"source": daily_df[["sale_day", "revenue", "transactions"]]},
+                        "xAxis": {"type": "category"},
+                        "yAxis": {"type": "value"},
+                        "series": [
+                            {
+                                "type": "bar",
+                                "name": "Revenue (KSh)",
+                                "encode": {"x": "sale_day", "y": "revenue"},
+                            }
+                        ],
+                    },
+                    height=260,
+                    alt="Platform daily sales revenue across all businesses over the last 14 days",
+                )
+
+        biz_rows = load_admin_businesses(owner_email)
+        with st.container(horizontal=True, vertical_alignment="bottom"):
+            biz_search = st.text_input(
+                "Search businesses or owners",
+                placeholder="Filter by business name, type, or owner email",
+                key="admin_biz_search",
+            )
+            sub_filter = st.segmented_control(
+                "Subscription status filter",
+                ["All", "active", "expired", "suspended"],
+                default="All",
+                required=True,
+                key="admin_sub_status_filter",
+            )
+
+        filtered_biz = biz_rows
+        if biz_search.strip():
+            needle = biz_search.strip().lower()
+            filtered_biz = [
+                b
+                for b in filtered_biz
+                if needle in (b["business_name"] or "").lower()
+                or needle in (b["owner_email"] or "").lower()
+                or needle in (b["business_type"] or "").lower()
+            ]
+        if sub_filter != "All":
+            filtered_biz = [
+                b for b in filtered_biz if b["subscription_status"] == sub_filter
+            ]
+
+        if filtered_biz:
+            biz_df = pd.DataFrame(filtered_biz)[
+                [
+                    "business_id",
+                    "business_name",
+                    "business_type",
+                    "owner_email",
+                    "owner_account_status",
+                    "owner_last_login_at",
+                    "plan_type",
+                    "subscription_status",
+                    "subscription_end_date",
+                    "products_count",
+                    "sales_count",
+                    "total_revenue",
+                    "last_sale_at",
+                ]
+            ]
+            st.dataframe(
+                biz_df,
+                hide_index=True,
+                alt="All registered businesses with owner login activity, subscription status, and sales totals",
+                column_config={
+                    "business_id": st.column_config.NumberColumn("ID", format="%d"),
+                    "business_name": st.column_config.TextColumn("Business", pinned=True),
+                    "business_type": st.column_config.TextColumn("Category"),
+                    "owner_email": st.column_config.TextColumn("Owner email"),
+                    "owner_account_status": st.column_config.TextColumn("Owner status"),
+                    "owner_last_login_at": st.column_config.DatetimeColumn(
+                        "Owner last login", format="distance"
+                    ),
+                    "plan_type": st.column_config.TextColumn("Plan"),
+                    "subscription_status": st.column_config.TextColumn("Subscription"),
+                    "subscription_end_date": st.column_config.DatetimeColumn(
+                        "Plan ends", format="MMM D, YYYY"
+                    ),
+                    "products_count": st.column_config.NumberColumn("Products", format="%d"),
+                    "sales_count": st.column_config.NumberColumn("Sales", format="%d"),
+                    "total_revenue": st.column_config.NumberColumn(
+                        "Revenue", format="KSh %.2f"
+                    ),
+                    "last_sale_at": st.column_config.DatetimeColumn(
+                        "Last sale", format="distance"
+                    ),
+                },
+            )
+        else:
+            st.info("No matching businesses found.")
+
+        if admin_role in ("super_admin", "platform_support") and biz_rows:
+            with st.container(border=True):
+                st.subheader("Control business subscription")
+                biz_options = {
+                    f"{b['business_name']} (ID {b['business_id']} · {b['owner_email']})": b
+                    for b in biz_rows
+                }
+                selected_biz_label = st.selectbox(
+                    "Business",
+                    list(biz_options),
+                    key="admin_target_business",
+                )
+                target_biz = biz_options[selected_biz_label]
+                c1, c2 = st.columns(2)
+                with c1:
+                    new_plan = st.segmented_control(
+                        "Subscription plan",
+                        list(operations.VALID_SUBSCRIPTION_PLANS),
+                        default=target_biz["plan_type"],
+                        required=True,
+                        key=f"admin_new_plan_{target_biz['business_id']}",
+                    )
+                with c2:
+                    new_sub_status = st.segmented_control(
+                        "Subscription status",
+                        list(operations.VALID_SUBSCRIPTION_STATUSES),
+                        default=target_biz["subscription_status"],
+                        required=True,
+                        key=f"admin_new_sub_status_{target_biz['business_id']}",
+                    )
+                default_end = (
+                    target_biz["subscription_end_date"].date()
+                    if target_biz.get("subscription_end_date")
+                    else None
+                )
+                c3, c4 = st.columns([1, 2])
+                with c3:
+                    end_date_val = st.date_input(
+                        "Plan end date (optional)",
+                        value=default_end,
+                        key=f"admin_sub_end_date_{target_biz['business_id']}",
+                    )
+                with c4:
+                    sub_notes = st.text_input(
+                        "Notes (logged to audit trail)",
+                        placeholder="Optional payment or support note",
+                        key="admin_sub_notes",
+                    )
+                if st.button(
+                    "Save subscription",
+                    key="admin_save_sub_btn",
+                    type="primary",
+                    icon=":material/save:",
+                ):
+                    try:
+                        operations.admin_update_business_subscription(
+                            owner_email,
+                            target_biz["business_id"],
+                            new_plan,
+                            new_sub_status,
+                            end_date=end_date_val,
+                            notes=sub_notes,
+                        )
+                    except (ValueError, PermissionError) as exc:
+                        st.error(str(exc))
+                    else:
+                        clear_admin_caches()
+                        st.success(
+                            f"Updated {target_biz['business_name']} to {new_plan} ({new_sub_status})."
+                        )
+                        st.rerun()
+
+    elif admin_section == "admins":
+        admin_rows = load_admin_team(owner_email)
+        if admin_rows:
+            st.dataframe(
+                pd.DataFrame(admin_rows)[
+                    ["owner_email", "role", "status", "created_at"]
+                ],
+                hide_index=True,
+                alt="Platform administrators and their assigned roles",
+                column_config={
+                    "owner_email": st.column_config.TextColumn("Admin email", pinned=True),
+                    "role": st.column_config.TextColumn("Role"),
+                    "status": st.column_config.TextColumn("Status"),
+                    "created_at": st.column_config.DatetimeColumn(
+                        "Added", format="MMM D, YYYY"
+                    ),
+                },
+            )
+        if admin_role == "super_admin":
+            with st.container(border=True):
+                st.subheader("Add or update administrator")
+                with st.form("admin_upsert_form"):
+                    target_admin_email = st.text_input(
+                        "Google email address",
+                        placeholder="teammate@example.com",
+                    )
+                    c1, c2 = st.columns(2)
+                    with c1:
+                        target_admin_role = st.selectbox(
+                            "Role",
+                            list(operations.VALID_ADMIN_ROLES),
+                        )
+                    with c2:
+                        target_admin_status = st.segmented_control(
+                            "Status",
+                            list(operations.VALID_ADMIN_STATUSES),
+                            default="active",
+                            required=True,
+                        )
+                    submitted_admin = st.form_submit_button(
+                        "Save administrator",
+                        type="primary",
+                        icon=":material/person_add:",
+                    )
+                if submitted_admin:
+                    try:
+                        operations.admin_upsert_administrator(
+                            owner_email,
+                            target_admin_email,
+                            target_admin_role,
+                            target_admin_status,
+                        )
+                    except (ValueError, PermissionError) as exc:
+                        st.error(str(exc))
+                    else:
+                        clear_admin_caches()
+                        st.success(
+                            f"Saved administrator {target_admin_email.strip().lower()}."
+                        )
+                        st.rerun()
+        else:
+            st.info("Only a `super_admin` can add or modify administrators.")
+
+    elif admin_section == "logs":
+        log_rows = load_admin_logs(owner_email)
+        if log_rows:
+            logs_df = pd.DataFrame(log_rows)
+            if "details" in logs_df.columns:
+                logs_df["details"] = logs_df["details"].apply(
+                    lambda d: json.dumps(d) if isinstance(d, (dict, list)) else (str(d) if d is not None else "")
+                )
+            st.dataframe(
+                logs_df[
+                    [
+                        "created_at",
+                        "admin_email",
+                        "action_type",
+                        "affected_entity_type",
+                        "affected_entity_id",
+                        "details",
+                    ]
+                ],
+                hide_index=True,
+                alt="Recent administrative actions recorded in the audit log",
+                column_config={
+                    "created_at": st.column_config.DatetimeColumn(
+                        "Timestamp", format="MMM D, YYYY h:mm A"
+                    ),
+                    "admin_email": st.column_config.TextColumn("Admin"),
+                    "action_type": st.column_config.TextColumn("Action"),
+                    "affected_entity_type": st.column_config.TextColumn("Target type"),
+                    "affected_entity_id": st.column_config.TextColumn("Target ID"),
+                    "details": st.column_config.TextColumn("Details"),
+                },
+            )
+        else:
+            st.info("No administrative actions have been logged yet.")

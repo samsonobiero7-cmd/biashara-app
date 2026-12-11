@@ -123,6 +123,12 @@ def current_owner(request: Request):
     owner_email = request.session.get("owner_email")
     if not owner_email:
         raise HTTPException(status_code=401, detail="Sign in to continue.")
+    if operations.get_user_account_status(owner_email) == "suspended":
+        request.session.clear()
+        raise HTTPException(
+            status_code=403,
+            detail="This account has been suspended. Contact Biashara support.",
+        )
     return owner_email
 
 
@@ -141,13 +147,21 @@ def assert_business_owner(business_id: int, owner_email: str):
         with conn.cursor() as cursor:
             cursor.execute(
                 """
-                SELECT 1 FROM businesses
-                WHERE business_id = %s AND owner_email = %s
+                SELECT COALESCE(sub.status, 'active') AS subscription_status
+                FROM businesses b
+                LEFT JOIN subscriptions sub ON sub.business_id = b.business_id
+                WHERE b.business_id = %s AND b.owner_email = %s
                 """,
                 (business_id, owner_email),
             )
-            if cursor.fetchone() is None:
+            row = cursor.fetchone()
+            if row is None:
                 raise HTTPException(status_code=404, detail="Business not found.")
+            if row["subscription_status"] == "suspended":
+                raise HTTPException(
+                    status_code=403,
+                    detail="This business has been suspended. Contact Biashara support.",
+                )
     finally:
         conn.close()
 
@@ -306,6 +320,15 @@ async def auth_callback(request: Request):
         raise HTTPException(
             status_code=403,
             detail="Sign in with a Google account that has a verified email.",
+        )
+    login_info = operations.record_user_login(
+        email, display_name=user.get("name"), source="pwa"
+    )
+    if login_info.get("account_status") == "suspended":
+        request.session.clear()
+        raise HTTPException(
+            status_code=403,
+            detail="This account has been suspended. Contact Biashara support.",
         )
     request.session.clear()
     request.session["owner_email"] = email
