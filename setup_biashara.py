@@ -197,6 +197,7 @@ def create_biashara_database(schema_fingerprint=None):
                 ON sales (business_id, payment_reference)
                 WHERE payment_reference IS NOT NULL AND BTRIM(payment_reference) <> ''
             """)
+            cursor.execute("DROP VIEW IF EXISTS daily_sales_view")
             cursor.execute("""
                 CREATE OR REPLACE VIEW daily_sales_view AS
                 SELECT
